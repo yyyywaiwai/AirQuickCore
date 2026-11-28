@@ -5955,7 +5955,80 @@ diff --git a/internal/platform/implementation/apple/wifi_lan.mm b/internal/platf
 
  WifiLanMedium::WifiLanMedium(GNCNWFramework* medium) : medium_(medium) {}
 
+diff --git a/connections/implementation/mediums/ble/ble_socket.cc b/connections/implementation/mediums/ble/ble_socket.cc
+index 188e708..826e264 100644
+--- a/connections/implementation/mediums/ble/ble_socket.cc
++++ b/connections/implementation/mediums/ble/ble_socket.cc
+@@ -140,8 +140,8 @@ Exception BleSocket::Close() {
+ Exception BleSocket::CloseLocked() {
+-  if (!ble_input_stream_ && !ble_output_stream_) {
++  if (closed_) {
+     return {Exception::kSuccess};
+   }
++  closed_ = true;
+   if (ble_input_stream_) {
+     ble_input_stream_->Close();
+-    ble_input_stream_.reset();
+   }
+@@ -149,3 +149,2 @@ Exception BleSocket::CloseLocked() {
+     ble_output_stream_->Close();
+-    ble_output_stream_.reset();
+   }
+@@ -212,3 +211,3 @@ ExceptionOr<ByteArray> BleSocket::DispatchPacket() {
+     absl::MutexLock lock(mutex_);
+-    if (!ble_input_stream_) {
++    if (closed_ || !ble_input_stream_) {
+       return Exception::kFailed;
+@@ -250,3 +249,3 @@ ExceptionOr<std::int32_t> BleSocket::ReadPayloadLength() {
+     absl::MutexLock lock(mutex_);
+-    if (!ble_input_stream_) {
++    if (closed_ || !ble_input_stream_) {
+       return {Exception::kIo};
+@@ -272,3 +271,3 @@ Exception BleSocket::WritePayloadLength(int payload_length) {
+   absl::MutexLock lock(mutex_);
+-  if (!ble_output_stream_) {
++  if (closed_ || !ble_output_stream_) {
+     return {Exception::kIo};
+@@ -333,3 +332,3 @@ Exception BleSocket::SendIntroduction() {
+     absl::MutexLock lock(mutex_);
+-    if (!ble_output_stream_) {
++    if (closed_ || !ble_output_stream_) {
+       latch.CountDown();
+@@ -363,3 +362,3 @@ Exception BleSocket::SendDisconnection() {
+     absl::MutexLock lock(mutex_);
+-    if (!ble_output_stream_) {
++    if (closed_ || !ble_output_stream_) {
+       latch.CountDown();
+@@ -393,3 +392,3 @@ Exception BleSocket::SendPacketAcknowledgement(int received_size) {
+     absl::MutexLock lock(mutex_);
+-    if (!ble_output_stream_) {
++    if (closed_ || !ble_output_stream_) {
+       latch.CountDown();
+@@ -423,3 +422,3 @@ Exception BleSocket::ProcessIncomingL2capPacketValidation() {
+   absl::MutexLock lock(mutex_);
+-  if (!ble_input_stream_) {
++  if (closed_ || !ble_input_stream_) {
+     return {Exception::kFailed};
+@@ -458,3 +457,3 @@ Exception BleSocket::ProcessOutgoingL2capPacketValidation() {
+   absl::MutexLock lock(mutex_);
+-  if (!ble_input_stream_) {
++  if (closed_ || !ble_input_stream_) {
+     return {Exception::kFailed};
+@@ -488,3 +487,3 @@ Exception BleSocket::ProcessOutgoingL2capPacketValidation() {
+ Exception BleSocket::SendL2capPacketLocked(const ByteArray& packet_byte) {
+-  if (!ble_output_stream_) {
++  if (closed_ || !ble_output_stream_) {
+     return {Exception::kFailed};
+diff --git a/connections/implementation/mediums/ble/ble_socket.h b/connections/implementation/mediums/ble/ble_socket.h
+index eb9228e..d4b992c 100644
+--- a/connections/implementation/mediums/ble/ble_socket.h
++++ b/connections/implementation/mediums/ble/ble_socket.h
+@@ -409,2 +409,3 @@ class BleSocket final {
+   const ByteArray service_id_hash_;
++  bool closed_ ABSL_GUARDED_BY(mutex_) = false;
+   std::shared_ptr<mediums::BleInputStream> ble_input_stream_
 diff --git a/connections/implementation/bwu_manager.cc b/connections/implementation/bwu_manager.cc
+index 70ad75d..240fe48 100644
 --- a/connections/implementation/bwu_manager.cc
 +++ b/connections/implementation/bwu_manager.cc
 @@ -17,2 +17,8 @@
@@ -5967,7 +6040,7 @@ diff --git a/connections/implementation/bwu_manager.cc b/connections/implementat
 +#define AQ_BWU_LOG(stage) do {} while (0)
 +#endif
  #include <cassert>
-@@ -119,2 +125,7 @@
+@@ -119,2 +125,7 @@ BwuManager::BwuManager(
    }
 +#if defined(AQ_INGRESS_GATE_EXPERIMENT)
 +  config_.allow_upgrade_to.SetAll(false);
@@ -5975,8 +6048,8 @@ diff --git a/connections/implementation/bwu_manager.cc b/connections/implementat
 +  is_dynamic_role_switch_enabled_ = true;
 +#endif
    if (!handlers.empty()) {
-@@ -227,2 +238,55 @@
-
+@@ -227,2 +238,55 @@ void BwuManager::ShutdownExecutors() {
+ 
 +std::shared_ptr<EndpointChannel> BwuManager::GetChannel(const std::string& endpoint_id) {
 +#if defined(AQ_INGRESS_GATE_EXPERIMENT)
 +  return channel_manager_->AQGetChannelForEndpoint(endpoint_id, AQEpoch(endpoint_id));
@@ -6031,21 +6104,21 @@ diff --git a/connections/implementation/bwu_manager.cc b/connections/implementat
 +#endif
 +
  void BwuManager::InitiateBwuForEndpoint(ClientProxy* client,
-@@ -230,4 +294,6 @@
+@@ -230,4 +294,6 @@ void BwuManager::InitiateBwuForEndpoint(ClientProxy* client,
                                          Medium new_medium) {
 +#if !defined(AQ_INGRESS_GATE_EXPERIMENT)
    InitiateBwuForEndpoint(client, endpoint_id, new_medium,
                           /*allow_role_switch=*/true);
 +#endif
  }
-@@ -238,2 +304,6 @@
+@@ -238,2 +304,6 @@ void BwuManager::InitiateBwuForEndpoint(ClientProxy* client,
                                          bool allow_role_switch) {
 +#if defined(AQ_INGRESS_GATE_EXPERIMENT)
 +  const uint64_t aq_epoch = AQEpoch(endpoint_id);
 +  if (!aq_epoch || !GetChannel(endpoint_id)) return;
 +#endif
    // Select the best medium if one is not provided.
-@@ -247,3 +317,10 @@
+@@ -247,3 +317,10 @@ void BwuManager::InitiateBwuForEndpoint(ClientProxy* client,
    RunOnBwuManagerThread("bwu-init", [this, client, endpoint_id, proposed_medium,
 -                                     allow_role_switch]() {
 +                                     allow_role_switch
@@ -6057,32 +6130,51 @@ diff --git a/connections/implementation/bwu_manager.cc b/connections/implementat
 +    if (AQEpoch(endpoint_id) != aq_epoch || !GetChannel(endpoint_id)) return;
 +#endif
      LOG(INFO) << "InitiateBwuForEndpoint for endpoint " << endpoint_id
-@@ -285,3 +362,3 @@
-
+@@ -285,3 +362,3 @@ void BwuManager::InitiateBwuForEndpoint(ClientProxy* client,
+ 
 -    auto channel = channel_manager_->GetChannelForEndpoint(endpoint_id);
 +    auto channel = GetChannel(endpoint_id);
      Medium channel_medium =
-@@ -325,2 +402,3 @@
+@@ -325,7 +402,20 @@ void BwuManager::InitiateBwuForEndpoint(ClientProxy* client,
          CanSwitchRoleForMedium(client, endpoint_id, proposed_medium)) {
 +      AQ_BWU_LOG("request Android host");
        SetBwuMediumForEndpoint(endpoint_id, Medium::UNKNOWN_MEDIUM);
-@@ -355,2 +433,3 @@
-
++      std::vector<Medium> allowed_upgrade_mediums =
++          StripOutDisallowedUpgradeMediums(
++              client->GetUpgradeMediums(endpoint_id).GetMediums(true));
++      std::vector<Medium> request_mediums;
++      for (Medium m : allowed_upgrade_mediums) {
++        if (m == proposed_medium ||
++            CanSwitchRoleForMedium(client, endpoint_id, m)) {
++          request_mediums.push_back(m);
++        }
++      }
++      if (request_mediums.empty()) {
++        request_mediums.push_back(proposed_medium);
++      }
+       if (!channel
+                ->Write(parser::ForBwuPathRequest(
+-                   proposed_medium,
+-                   client->GetUpgradeMediums(endpoint_id).GetMediums(true),
++                   proposed_medium, request_mediums,
+                    GetLocalMediumRole(client),
+@@ -355,2 +445,3 @@ void BwuManager::InitiateBwuForEndpoint(ClientProxy* client,
+ 
 +    AQ_BWU_LOG("initialize local host");
      SetBwuMediumForEndpoint(endpoint_id, proposed_medium);
-@@ -418,2 +497,5 @@
+@@ -418,2 +509,5 @@ void BwuManager::OnIncomingFrame(OfflineFrame& frame,
                                   ClientProxy* client, Medium medium) {
 +#if defined(AQ_INGRESS_GATE_EXPERIMENT)
 +  return;
 +#endif
    V1Frame::FrameType frame_type = parser::GetFrameType(frame);
-@@ -448,2 +530,5 @@
+@@ -448,2 +542,5 @@ void BwuManager::OnEndpointDisconnect(ClientProxy* client,
                                        DisconnectionReason reason) {
 +#if defined(AQ_INGRESS_GATE_EXPERIMENT)
 +  barrier.CountDown(); return;
 +#endif
    LOG(INFO) << "BwuManager has processed endpoint disconnection for endpoint "
-@@ -454,2 +539,8 @@
+@@ -454,2 +551,8 @@ void BwuManager::OnEndpointDisconnect(ClientProxy* client,
                                                         barrier]() mutable {
 +    CleanupEndpoint(client, service_id, endpoint_id);
 +    barrier.CountDown();
@@ -6091,28 +6183,28 @@ diff --git a/connections/implementation/bwu_manager.cc b/connections/implementat
 +
 +void BwuManager::CleanupEndpoint(ClientProxy* client, const std::string& service_id, const std::string& endpoint_id) {
      Medium medium = GetBwuMediumForEndpoint(endpoint_id);
-@@ -478,4 +569,2 @@
+@@ -478,4 +581,2 @@ void BwuManager::OnEndpointDisconnect(ClientProxy* client,
      }
 -    barrier.CountDown();
 -  });
  }
-@@ -645,2 +734,6 @@
+@@ -645,2 +746,6 @@ void BwuManager::OnIncomingConnection(
      std::unique_ptr<BwuHandler::IncomingSocketConnection> mutable_connection) {
 +#if defined(AQ_INGRESS_GATE_EXPERIMENT)
 +  if (mutable_connection && mutable_connection->channel) mutable_connection->channel->Close();
 +  return;
 +#endif
    LOG(INFO) << "BwuManager process incoming connection";
-@@ -755,2 +848,3 @@
+@@ -755,2 +860,3 @@ void BwuManager::RunUpgradeProtocol(
      std::unique_ptr<EndpointChannel> new_channel, bool enable_encryption) {
 +  AQ_BWU_LOG("replace channel begin");
    new_channel->SetLocalEndpointId(client->GetLocalEndpointId());
-@@ -769,3 +863,3 @@
+@@ -769,3 +875,3 @@ void BwuManager::RunUpgradeProtocol(
    new_channel->Pause();
 -  auto old_channel = channel_manager_->GetChannelForEndpoint(endpoint_id);
 +  auto old_channel = GetChannel(endpoint_id);
    if (!old_channel) {
-@@ -782,4 +876,8 @@
+@@ -782,4 +888,8 @@ void BwuManager::RunUpgradeProtocol(
    }
 +#if defined(AQ_INGRESS_GATE_EXPERIMENT)
 +  if (!channel_manager_->AQReplaceChannelForEndpoint(client, endpoint_id, std::move(new_channel), AQEpoch(endpoint_id), enable_encryption)) return;
@@ -6120,70 +6212,70 @@ diff --git a/connections/implementation/bwu_manager.cc b/connections/implementat
    channel_manager_->ReplaceChannelForEndpoint(
        client, endpoint_id, std::move(new_channel), enable_encryption);
 +#endif
-
-@@ -871,3 +969,3 @@
+ 
+@@ -871,3 +981,3 @@ void BwuManager::ProcessBwuPathAvailableEvent(
      std::shared_ptr<EndpointChannel> new_channel =
 -        channel_manager_->GetChannelForEndpoint(endpoint_id);
 +        GetChannel(endpoint_id);
      if (new_channel) {
-@@ -892,3 +990,3 @@
-
+@@ -892,3 +1002,3 @@ void BwuManager::ProcessBwuPathAvailableEvent(
+ 
 -  auto current_channel = channel_manager_->GetChannelForEndpoint(endpoint_id);
 +  auto current_channel = GetChannel(endpoint_id);
    Medium current_medium =
-@@ -956,2 +1054,5 @@
+@@ -956,2 +1066,5 @@ void BwuManager::ProcessBwuPathAvailableEvent(
    in_progress_upgrades_.emplace(endpoint_id, client);
 +#if defined(AQ_INGRESS_GATE_EXPERIMENT)
 +  bool local_supports_disabling = (upgrade_medium == Medium::WIFI_HOTSPOT);
 +#else
    bool local_supports_disabling =
-@@ -959,2 +1060,3 @@
+@@ -959,2 +1072,3 @@ void BwuManager::ProcessBwuPathAvailableEvent(
         client->GetDiscoveryOptions().strategy == Strategy::kP2pPointToPoint);
 +#endif
    bool enable_encryption = !upgrade_path_info.supports_disabling_encryption() ||
-@@ -1001,3 +1103,3 @@
+@@ -1001,3 +1115,3 @@ BwuManager::ProcessBwuPathAvailableEventInternal(
      std::shared_ptr<EndpointChannel> old_channel =
 -        channel_manager_->GetChannelForEndpoint(endpoint_id);
 +        GetChannel(endpoint_id);
      if (!old_channel) {
-@@ -1058,3 +1160,3 @@
+@@ -1058,3 +1172,3 @@ BwuManager::ProcessBwuPathAvailableEventInternal(
    std::shared_ptr<EndpointChannel> previous_channel =
 -      channel_manager_->GetChannelForEndpoint(endpoint_id);
 +      GetChannel(endpoint_id);
    if (previous_channel != nullptr) {
-@@ -1067,2 +1169,5 @@
-
+@@ -1067,2 +1181,5 @@ BwuManager::ProcessBwuPathAvailableEventInternal(
+ 
 +#if defined(AQ_INGRESS_GATE_EXPERIMENT)
 +  bool local_supports_disabling = (medium == Medium::WIFI_HOTSPOT);
 +#else
    bool local_supports_disabling =
-@@ -1070,2 +1175,3 @@
+@@ -1070,2 +1187,3 @@ BwuManager::ProcessBwuPathAvailableEventInternal(
         client->GetDiscoveryOptions().strategy == Strategy::kP2pPointToPoint);
 +#endif
    if (!new_channel
-@@ -1134,3 +1240,3 @@
+@@ -1134,3 +1252,3 @@ void BwuManager::RunUpgradeFailedProtocol(
    std::shared_ptr<EndpointChannel> channel =
 -      channel_manager_->GetChannelForEndpoint(endpoint_id);
 +      GetChannel(endpoint_id);
    if (!channel) {
-@@ -1363,2 +1469,3 @@
+@@ -1363,2 +1481,3 @@ void BwuManager::ProcessSafeToClosePriorChannelEvent(
    // serial crypto context does not increment here.
 +#if !defined(AQ_INGRESS_GATE_EXPERIMENT)
    previous_endpoint_channel->DisableEncryption();
-@@ -1376,2 +1483,3 @@
+@@ -1376,2 +1495,3 @@ void BwuManager::ProcessSafeToClosePriorChannelEvent(
    previous_endpoint_channel->Read();
 +#endif
    previous_endpoint_channel->Close(DisconnectionReason::UPGRADED);
-@@ -1397,3 +1505,3 @@
+@@ -1397,3 +1517,3 @@ void BwuManager::ProcessSafeToClosePriorChannelEvent(
    std::shared_ptr<EndpointChannel> channel =
 -      channel_manager_->GetChannelForEndpoint(endpoint_id);
 +      GetChannel(endpoint_id);
-
-@@ -1407,2 +1515,3 @@
+ 
+@@ -1407,2 +1527,3 @@ void BwuManager::ProcessSafeToClosePriorChannelEvent(
    channel->Resume();
 +  AQ_BWU_LOG("Wi-Fi upgrade complete");
-
-@@ -1417,3 +1526,7 @@
+ 
+@@ -1417,3 +1538,7 @@ void BwuManager::ProcessSafeToClosePriorChannelEvent(
    }
 +#if defined(AQ_INGRESS_GATE_EXPERIMENT)
 +  client->AQOnBandwidthChanged(endpoint_id, medium, AQEpoch(endpoint_id));
@@ -6191,28 +6283,28 @@ diff --git a/connections/implementation/bwu_manager.cc b/connections/implementat
    client->OnBandwidthChanged(endpoint_id, medium);
 +#endif
    in_progress_upgrades_.erase(endpoint_id);
-@@ -1457,3 +1570,3 @@
+@@ -1457,3 +1582,3 @@ void BwuManager::ProcessUpgradeFailureEvent(
    EndpointChannel* channel =
 -      channel_manager_->GetChannelForEndpoint(endpoint_id).get();
 +      GetChannel(endpoint_id).get();
    std::string service_id =
-@@ -1502,3 +1615,3 @@
+@@ -1502,3 +1627,3 @@ void BwuManager::TryNextBestUpgradeMediums(
    // retry upgrade.
 -  auto channel = channel_manager_->GetChannelForEndpoint(endpoint_id);
 +  auto channel = GetChannel(endpoint_id);
    Medium current_medium =
-@@ -1528,3 +1641,3 @@
+@@ -1528,3 +1653,3 @@ void BwuManager::TryNextBestUpgradeMediums(
              << " again with a new bandwidth upgrade medium.";
 -  InitiateBwuForEndpoint(client, endpoint_id, next_medium);
 +  InitiateBwuForEndpoint(client, endpoint_id, next_medium, true);
  }
-@@ -1680,2 +1793,5 @@
+@@ -1680,2 +1805,5 @@ void BwuManager::RetryUpgradesAfterDelay(ClientProxy* client,
                                           const std::string& endpoint_id) {
 +#if defined(AQ_INGRESS_GATE_EXPERIMENT)
 +  const uint64_t aq_epoch = AQEpoch(endpoint_id);
 +#endif
    absl::Duration delay = CalculateNextRetryDelay(endpoint_id);
-@@ -1684,5 +1800,16 @@
+@@ -1684,5 +1812,16 @@ void BwuManager::RetryUpgradesAfterDelay(ClientProxy* client,
        "BWU alarm",
 -      [this, client, endpoint_id]() {
 +      [this, client, endpoint_id
@@ -6231,7 +6323,7 @@ diff --git a/connections/implementation/bwu_manager.cc b/connections/implementat
 +              if (AQEpoch(endpoint_id) != aq_epoch || !GetChannel(endpoint_id)) return;
 +#endif
                if (!client->IsConnectedToEndpoint(endpoint_id)) {
-@@ -1794,2 +1921,7 @@
+@@ -1794,2 +1933,7 @@ bool BwuManager::CanSwitchRoleForMedium(ClientProxy* client,
    }
 +#if defined(__APPLE__) && defined(AQ_INGRESS_GATE_EXPERIMENT)
 +  // Android may omit MediumRole in its initial response; ask it to validate the host role.

@@ -82,6 +82,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
     private let manager: ConnectionManager
     private let advertiser: Advertiser
     private let discoverer: Discoverer
+    private let fastInit: AQFastInitControlling
     private let gate: AQP2PIngressGate
     private let localNameProvider: () -> String
     private let gateQueue = DispatchQueue(label: "dev.airquick.p2p.ingress", qos: .utility)
@@ -118,9 +119,10 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
     private var terminal = false
     private let mediums: Set<Medium> = [.ble, .wifiLAN, .wifiHotspot]
 
-    init(gate: AQP2PIngressGate, manager suppliedManager: ConnectionManager? = nil, localNameProvider: @escaping () -> String = { AQCurrentHostName() }) {
+    init(gate: AQP2PIngressGate, manager suppliedManager: ConnectionManager? = nil, localNameProvider: @escaping () -> String = { AQCurrentHostName() }, fastInit: AQFastInitControlling = AQFastInit()) {
         self.gate = gate
         self.localNameProvider = localNameProvider
+        self.fastInit = fastInit
         ConnectionManager.aqSuppressDetailedLogs()
         ConnectionManager.aqEnableExperimentalL2capAdvertisementFetch()
         let manager = suppliedManager ?? ConnectionManager(serviceID: "NearbySharing", strategy: .pointToPoint, queue: .main)
@@ -148,8 +150,16 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
         receivingDesired = true
         refreshLocalIdentity()
     }
+    private func startFastInitIfReady() {
+        guard discovering, discoveryRunning, !advertising, !advertisingStopping, !advertisingStopFailed,
+              peer == nil, transferID == nil, inFlightRequests.isEmpty, !publishing else { return }
+        fastInit.start()
+    }
     func refreshLocalIdentity() {
-        guard receivingDesired, !advertisingStopping else { return }
+        guard receivingDesired, !advertisingStopping else {
+            if !advertisingStopping { startFastInitIfReady() }
+            return
+        }
         guard peer == nil, transferID == nil, inFlightRequests.isEmpty, !publishing else { return }
         if advertisingStopFailed { stopAdvertising(); return }
         let name = localNameProvider()
@@ -157,6 +167,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
             if name != advertisedName { stopAdvertising() }
             return
         }
+        fastInit.stop()
         let info = endpointInfo(name)
         advertisedName = name; advertisedInfo = info
         advertising = true; advertisingGeneration &+= 1
@@ -177,6 +188,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
     }
     private func stopAdvertising() {
         guard !advertisingStopping, advertising || advertisingStopFailed else { return }
+        fastInit.stop()
         advertisingStopping = true; advertisingGeneration &+= 1
         let operation = advertisingGeneration
         advertiser.stopAdvertising { [weak self] error in
@@ -214,16 +226,19 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
         let alreadyDiscovering = discovering
         discovering = true
         if discoveryRunning {
+            startFastInitIfReady()
             if !alreadyDiscovering { onDevices?(Array(devices.values)) }
             return
         }
         discoveryRunning = true; discoveryGeneration &+= 1
+        startFastInitIfReady()
         let operation = discoveryGeneration
         discoverer.startDiscovery(mediums: mediums) { [weak self] error in
             aqP2PLog("AirQuick: discovery result ok=%d code=%ld", error == nil ? 1 : 0, (error as NSError?)?.code ?? 0, type: error == nil ? .default : .error)
             guard error != nil else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.discoveryGeneration == operation else { return }
+                self.fastInit.stop()
                 self.discoveryRunning = false; self.devices.removeAll(); self.onDevices?([])
                 DispatchQueue.main.asyncAfter(deadline: .now() + self.discoveryRetrySeconds) { [weak self] in
                     guard let self, self.discoveryGeneration == operation, self.discovering else { return }
@@ -240,6 +255,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
     func stopDiscovery() {
         guard discovering else { return }
         discovering = false
+        fastInit.stop()
         // The native picker can disappear while file-provider preparation is
         // still in flight; keep the SDK endpoint alive until this send ends.
         stopSDKDiscoveryIfIdle(); onDevices?([])
@@ -275,6 +291,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
     }
     func send(to device: String, content: AQOutgoingContent, identifier: String) {
         guard peer == nil, transferID == nil, devices[device] != nil, content.isValid else { emit(id: identifier, direction: "outgoing", state: "failed"); return }
+        fastInit.stop()
         outgoingEndpointInfo = advertisedInfo ?? endpointInfo(localNameProvider())
         peer = device; transferID = identifier; terminal = false; outgoingTransfer = true; generation = UUID()
         let g = generation
@@ -350,6 +367,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
             startOrWaitForRequest(peer: peer, generation: generation)
         }
         stopSDKDiscoveryIfIdle()
+        startFastInitIfReady()
     }
     private func cancelPayloads() {
         #if AIRQUICK_P2P_EPOCH_OPERATIONS
@@ -591,6 +609,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
         peer = nil; transferID = nil; outgoing = nil; outgoingEndpointInfo = nil; session = nil; destination = nil; originEpoch = 0; outgoingTransfer = false
         stopSDKDiscoveryIfIdle()
         results.removeAll(); resources.removeAll(); completedPayloads.removeAll(); disconnectPending = false; publishing = false; disconnectAfterPublish = false; peerGoneDuringFinalization = false; peerDisconnected = false; terminal = false; generation = UUID()
+        startFastInitIfReady()
     }
     func discoverer(_ discoverer: Discoverer, didFind endpointID: EndpointID, with context: Data) {
         guard discoveryRunning, let info = EndpointInfo(data: context), let name = info.name, !name.isEmpty else { return }
@@ -606,6 +625,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
     func advertiser(_ advertiser: Advertiser, didReceiveConnectionRequestFrom endpointID: EndpointID, with context: Data, connectionRequestHandler: @escaping (Bool) -> Void) { connectionRequestHandler(false) }
     func advertiser(_ advertiser: Advertiser, didReceiveConnectionRequestFrom endpointID: EndpointID, with context: Data, epoch: UInt64, connectionRequestHandler: @escaping (Bool) -> Void) {
         guard receivingDesired, advertising, !advertisingStopping, !advertisingStopFailed, peer == nil, transferID == nil, epoch != 0, inFlightRequests[endpointID] == nil else { connectionRequestHandler(false); return }
+        fastInit.stop()
         originEpoch = epoch
         peerName = EndpointInfo(data: context)?.name ?? "Android"
         peer = endpointID; transferID = UUID().uuidString; generation = UUID(); terminal = false

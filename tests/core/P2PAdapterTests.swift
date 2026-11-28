@@ -388,6 +388,93 @@ final class MockGate: AQP2PIngressGate {
         precondition(receiveManager.advertisingInfos.count == 2)
         print("discovery/advertising start failure retries; stale results and stopped retries ignored PASS")
     }
+    final class MockFastInit: AQFastInitControlling {
+        var starts = 0, stops = 0, active = false
+        func start() { starts += 1; active = true }
+        func stop() { stops += 1; active = false }
+    }
+    static func testFastInit() {
+        precondition(AQFastInit.serviceUUID == "FE2C")
+        precondition(AQFastInit.defaultMeasuredPower == -66)
+        precondition(AQFastInit.packet() == Data([0xFC, 0x12, 0x8E, 0x04, 66]))
+        precondition(AQFastInit.packet(measuredPower: -1) == Data([0xFC, 0x12, 0x8E, 0x04, 1]))
+        precondition(AQFastInit.packet(measuredPower: -127) == Data([0xFC, 0x12, 0x8E, 0x04, 127]))
+        for invalid in [0, 1, -128] {
+            precondition(AQFastInit.packet(measuredPower: invalid) == nil)
+            precondition(AQFastInit.localName(measuredPower: invalid) == nil)
+        }
+        let name = AQFastInit.localName()!
+        precondition(name.count == 23)
+        precondition(!name.contains("+") && !name.contains("/") && !name.contains("="))
+        let padded = name.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") + "="
+        let decoded = Data(base64Encoded: padded)!
+        precondition(decoded == Data([0xFC, 0x12, 0x8E, 0x04, 66]) + Data(repeating: 0, count: 12))
+        let realBeacon = AQFastInit()
+        realBeacon.start(); realBeacon.start(); realBeacon.stop(); realBeacon.stop()
+
+        // Discovery failure retry backoff keeps FastInit stopped even across refreshLocalIdentity().
+        let mock = MockFastInit()
+        let manager = ConnectionManager(serviceID: "NearbySharing", strategy: .pointToPoint, queue: .main)
+        manager.deferDiscoveryStart = true
+        manager.deferAdvertisingStop = true
+        let transport = AQP2PTransport(gate: MockGate(), manager: manager, fastInit: mock)
+        transport.discoveryRetrySeconds = 0.02
+        transport.startDiscovery()
+        precondition(mock.active && mock.starts == 1)
+        manager.discoveryStartCallbacks[0](NSError(domain: "mock", code: 1))
+        wait { !mock.active }
+        let startsAfterFail = mock.starts
+        transport.refreshLocalIdentity()
+        precondition(!mock.active && mock.starts == startsAfterFail)
+        wait { manager.discoveryStarts == 2 }
+        manager.discoveryStartCallbacks[1](nil)
+        precondition(mock.active)
+
+        // send() stops FastInit, and reset() waits for inFlightRequests termination before restarting it.
+        let info = EndpointInfo(name: "Galaxy", deviceType: .phone).serialize()
+        transport.discoverer(Discoverer(connectionManager: manager), didFind: "galaxy", with: info)
+        transport.send(to: "galaxy", content: .text("hello"), identifier: "out-1")
+        wait { manager.requests == 1 }
+        precondition(!mock.active)
+        let reqID = manager.requestIDs[0]
+        transport.cancelOutgoing("out-1")
+        precondition(!mock.active)
+        let startsBeforeTerminate = mock.starts
+        manager.terminateRequest(reqID)
+        wait { mock.active && mock.starts == startsBeforeTerminate + 1 }
+
+        // Advertising suppresses FastInit symmetrically until stopAdvertising completes.
+        transport.startReceiving()
+        precondition(!mock.active && manager.advertisingInfos.count == 1)
+        let startsWhileAdvertising = mock.starts
+        transport.refreshLocalIdentity()
+        precondition(!mock.active && mock.starts == startsWhileAdvertising)
+        transport.stopReceiving()
+        precondition(!mock.active)
+        manager.advertisingStopCallbacks[0](nil)
+        wait { mock.active }
+
+        // Incoming connection request stops FastInit even if advertisingStopping/stopAdvertising was bypassed.
+        transport.stopDiscovery()
+        precondition(!mock.active)
+        transport.startDiscovery()
+        precondition(mock.active)
+        transport.startReceiving()
+        precondition(!mock.active)
+        transport.stopReceiving()
+        manager.advertisingStopCallbacks[1](nil)
+        wait { mock.active }
+
+        // Simulate incoming consent callback only when receiving + discovery overlap cleanly in an isolated instance.
+        let overlapMock = MockFastInit()
+        let overlapManager = ConnectionManager(serviceID: "NearbySharing", strategy: .pointToPoint, queue: .main)
+        let overlap = AQP2PTransport(gate: MockGate(), manager: overlapManager, fastInit: overlapMock)
+        overlap.startReceiving()
+        overlap.advertiser(Advertiser(connectionManager: overlapManager), didReceiveConnectionRequestFrom: "peer", with: info, epoch: 1) { _ in }
+        precondition(!overlapMock.active)
+
+        print("FastInit packet/localName/lifecycle/state-transitions PASS")
+    }
     static func main() throws {
         #if AIRQUICK_APP_PUBLIC_TRANSPORT
         if CommandLine.arguments.contains("--app-stop-receiving-test") { try testAppStopBeforeConsent(); return }
@@ -417,6 +504,7 @@ final class MockGate: AQP2PIngressGate {
         testStopRetry()
         testIdentityRefresh()
         testDiscoveryStartRecovery()
+        testFastInit()
         // Process-wide retained data lease is bounded, idempotent and reusable.
         let budget = AQP2PDataBudget(maxCost: 12, maxItems: 2)
         let lease1 = budget.acquire(2)!, lease2 = budget.acquire(2)!
