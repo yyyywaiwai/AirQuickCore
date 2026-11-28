@@ -1,0 +1,21 @@
+diff --git a/src/google/protobuf/port.h b/src/google/protobuf/port.h
+index 1c4b73e..1e9e6d6 100644
+--- a/src/google/protobuf/port.h
++++ b/src/google/protobuf/port.h
+@@ -689,7 +689,15 @@ constexpr T* Launder(T* p) {
+ #endif
+ }
+ 
+-#if defined(PROTOBUF_CUSTOM_VTABLE)
++// arm64e C++ vptrs are address-signed and cannot be cloned byte-for-byte.
++// Use each generated type's placement constructor so the compiler signs the
++// vptr for the new object location. Scoped to the experimental fork.
++#if defined(__arm64e__) && !defined(PROTOBUF_CUSTOM_VTABLE)
++template <typename T>
++constexpr bool EnableCustomNewFor() {
++  return false;
++}
++#elif defined(PROTOBUF_CUSTOM_VTABLE)
+ template <typename T>
+ constexpr bool EnableCustomNewFor() {
+   return true;

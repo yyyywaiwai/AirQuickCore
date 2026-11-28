@@ -1,0 +1,3 @@
+./third_party/smhasher/include/src	../../smhasher/smhasher/src
+./third_party/ukey2/include/securegcm	../ukey2/src/main/cpp/include/securegcm
+./third_party/ukey2/ukey2/NOTICE	LICENSE

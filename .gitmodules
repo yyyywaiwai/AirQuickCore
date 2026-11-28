@@ -1,0 +1,3 @@
+[submodule "vendor/NearDrop"]
+	path = vendor/NearDrop
+	url = https://github.com/grishka/NearDrop.git

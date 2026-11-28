@@ -1,0 +1,59 @@
+name: AirQuickCore
+options:
+  deploymentTarget:
+    iOS: '15.0'
+packages:
+  NearbyConnections:
+    path: .build/nearby-sdk-product
+  SwiftProtobuf:
+    url: https://github.com/apple/swift-protobuf.git
+    exactVersion: 1.21.0
+  SwiftECC:
+    url: https://github.com/leif-ibsen/SwiftECC
+    exactVersion: 3.5.3
+  BigInt:
+    url: https://github.com/leif-ibsen/BigInt
+    exactVersion: 1.9.0
+targets:
+  AirQuickCore:
+    type: framework
+    platform: iOS
+    sources: [Sources/AirQuickCore]
+    dependencies:
+      - package: NearbyConnections
+        product: NearbyConnections
+      - package: SwiftProtobuf
+      - package: SwiftECC
+      - package: BigInt
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.airquick.core
+        DEFINES_MODULE: YES
+        SWIFT_VERSION: '5.0'
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) AIRQUICK_P2P_TRANSPORT AIRQUICK_P2P_SDK_GATE AIRQUICK_P2P_PUBLISH_ACK AIRQUICK_P2P_EPOCH_OPERATIONS'
+        CODE_SIGNING_ALLOWED: NO
+        GENERATE_INFOPLIST_FILE: YES
+        INSTALL_PATH: /var/jb/Library/Frameworks
+        LD_DYLIB_INSTALL_NAME: /var/jb/Library/Frameworks/AirQuickCore.framework/AirQuickCore
+        BUILD_LIBRARY_FOR_DISTRIBUTION: NO
+        "ARCHS[sdk=iphoneos*]": arm64 arm64e
+        "ONLY_ACTIVE_ARCH[sdk=iphoneos*]": NO
+  AirQuickCoreTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: tests/core/CoreSecurityTests.swift
+    dependencies:
+      - target: AirQuickCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.airquick.core.tests
+        CODE_SIGNING_ALLOWED: NO
+schemes:
+  AirQuickCore:
+    build:
+      targets:
+        AirQuickCore: all
+        AirQuickCoreTests: [test]
+    test:
+      targets: [AirQuickCoreTests]

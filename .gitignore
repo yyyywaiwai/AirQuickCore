@@ -1,0 +1,30 @@
+# Build output and generated Xcode projects
+.build/
+.theos/
+packages/
+DerivedData/
+build/
+*.xcodeproj/
+
+# Local caches and editor state
+.DS_Store
+__pycache__/
+*.py[cod]
+xcuserdata/
+*.xcuserstate
+.idea/
+.vscode/
+
+# Device evidence and runtime logs
+*.log
+*.ips
+
+# Local credentials and signing material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.p8
+*.mobileprovision
