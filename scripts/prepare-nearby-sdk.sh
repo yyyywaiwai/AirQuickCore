@@ -25,7 +25,7 @@ trap 'rm -rf -- "$TMP"' EXIT
 verify_tree() {
   local tree="$1" files="${2:-$FILES}" links="${3:-$LINKS}"
   (cd "$tree" && shasum -a 256 -c "$files" > "$TMP/checked-files.log") || { echo "Nearby source content verification failed: $tree" >&2; return 1; }
-  (cd "$tree" && find . -type f -print0 | LC_ALL=C sort -z | tr '\0' '\n') > "$TMP/files.actual"
+  (cd "$tree" && find . -type f ! -name .DS_Store -print0 | LC_ALL=C sort -z | tr '\0' '\n') > "$TMP/files.actual"
   sed 's/^................................................................  //' "$files" | LC_ALL=C sort > "$TMP/files.expected"
   cmp -s "$TMP/files.expected" "$TMP/files.actual" || { echo "Unexpected or missing Nearby source files: $tree" >&2; return 1; }
   (cd "$tree" && find . -type l -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' f; do printf '%s\t%s\n' "$f" "$(readlink "$f")"; done) > "$TMP/links.actual"
