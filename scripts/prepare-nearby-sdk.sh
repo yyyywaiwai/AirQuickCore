@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VENDOR="$ROOT/vendor/google-nearby"
 TARGET="$ROOT/.build/nearby-sdk-product"
+STAMP="$ROOT/.build/nearby-sdk-product.manifest"
 SOURCE="${AQ_NEARBY_SOURCE:-$ROOT/.build/nearby-p2p-prototype/nearby}"
 MODE="${1:---auto}"
 case "$MODE" in --auto|--offline|--online) ;; *) echo 'Usage: prepare-nearby-sdk.sh [--auto|--offline|--online]' >&2; exit 2;; esac
@@ -22,19 +23,32 @@ mkdir -p "$ROOT/.build"
 TMP="$(mktemp -d "$ROOT/.build/.nearby-prepare.XXXXXX")"
 trap 'rm -rf -- "$TMP"' EXIT
 verify_tree() {
-  local tree="$1"
-  (cd "$tree" && shasum -a 256 -c "$FILES" > "$TMP/checked-files.log") || { echo "Nearby source content verification failed: $tree" >&2; return 1; }
+  local tree="$1" files="${2:-$FILES}" links="${3:-$LINKS}"
+  (cd "$tree" && shasum -a 256 -c "$files" > "$TMP/checked-files.log") || { echo "Nearby source content verification failed: $tree" >&2; return 1; }
   (cd "$tree" && find . -type f -print0 | LC_ALL=C sort -z | tr '\0' '\n') > "$TMP/files.actual"
-  sed 's/^................................................................  //' "$FILES" | LC_ALL=C sort > "$TMP/files.expected"
+  sed 's/^................................................................  //' "$files" | LC_ALL=C sort > "$TMP/files.expected"
   cmp -s "$TMP/files.expected" "$TMP/files.actual" || { echo "Unexpected or missing Nearby source files: $tree" >&2; return 1; }
   (cd "$tree" && find . -type l -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' f; do printf '%s\t%s\n' "$f" "$(readlink "$f")"; done) > "$TMP/links.actual"
-  cmp -s "$LINKS" "$TMP/links.actual" || { echo "Nearby source symlink mismatch: $tree" >&2; return 1; }
+  cmp -s "$links" "$TMP/links.actual" || { echo "Nearby source symlink mismatch: $tree" >&2; return 1; }
 }
+write_stamp() { mkdir -p "$STAMP"; cp "$FILES" "$STAMP/source-files.sha256"; cp "$LINKS" "$STAMP/source-symlinks.tsv"; }
+STALE=0
 if [[ -e "$TARGET" ]]; then
   [[ -d "$TARGET" && ! -L "$TARGET" ]] || { echo "Unexpected Nearby target: $TARGET" >&2; exit 1; }
-  verify_tree "$TARGET"
-  printf 'Verified pinned Nearby source: %s\n' "$TARGET"
-  exit 0
+  if verify_tree "$TARGET" 2> "$TMP/verify.err"; then
+    write_stamp
+    printf 'Verified pinned Nearby source: %s\n' "$TARGET"
+    exit 0
+  fi
+  if [[ -f "$STAMP/source-files.sha256" && -f "$STAMP/source-symlinks.tsv" ]] \
+      && verify_tree "$TARGET" "$STAMP/source-files.sha256" "$STAMP/source-symlinks.tsv" 2> "$TMP/verify-stamp.err"; then
+    STALE=1
+    printf 'Pinned Nearby source changed; rebuilding: %s\n' "$TARGET"
+  else
+    cat "$TMP/verify.err" >&2
+    printf 'Remove it to rebuild: %s\n' "$TARGET" >&2
+    exit 1
+  fi
 fi
 if [[ "$MODE" == --auto ]]; then
   if git -C "$SOURCE" cat-file -e "$BASE^{commit}" 2>/dev/null; then MODE=--offline; else MODE=--online; fi
@@ -68,6 +82,11 @@ git -C "$TMP/tree/third_party/protobuf" apply --check "$PROTO"
 git -C "$TMP/tree/third_party/protobuf" apply "$PROTO"
 rm -rf -- "$TMP/tree/.git" "$TMP/tree/third_party/protobuf/.git"
 verify_tree "$TMP/tree"
-[[ ! -e "$TARGET" ]] || { echo 'Nearby target appeared concurrently; refusing to replace it' >&2; exit 1; }
+if [[ "$STALE" == 1 ]]; then
+  mv "$TARGET" "$TMP/old-tree"
+else
+  [[ ! -e "$TARGET" ]] || { echo 'Nearby target appeared concurrently; refusing to replace it' >&2; exit 1; }
+fi
 mv "$TMP/tree" "$TARGET"
+write_stamp
 printf 'Prepared pinned Nearby source: %s\n' "$TARGET"

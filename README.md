@@ -31,7 +31,7 @@ Two consumption modes exist today:
 
 ## Scripts
 
-- `scripts/prepare-nearby-sdk.sh [--auto|--offline|--online]` — reconstructs the pinned Google Nearby source, applies the AirQuick patches and verifies the resulting tree in `.build/nearby-sdk-product`. Source tree: `AQ_NEARBY_SOURCE` (default `.build/nearby-p2p-prototype/nearby`).
+- `scripts/prepare-nearby-sdk.sh [--auto|--offline|--online]` — reconstructs the pinned Google Nearby source, applies the AirQuick patches and verifies the resulting tree in `.build/nearby-sdk-product`. An unmodified tree left by an earlier pin is rebuilt automatically; a modified tree still fails. Source tree: `AQ_NEARBY_SOURCE` (default `.build/nearby-p2p-prototype/nearby`).
 - `scripts/resolve-packages.sh <dir>` — prepares the SDK, generates the Xcode project and resolves the pinned SwiftPM dependencies into `<dir>`, verifying the lock.
 - `scripts/build-framework.sh` — Release `AirQuickCore.framework` build for iOS. `AQ_CORE_DERIVED_DATA` (default `.build/core-p2p`), `AQ_SOURCE_PACKAGES_DIR` (default `$AQ_CORE_DERIVED_DATA/SourcePackages`).
 - `scripts/verify-swiftpm-lock.sh <dir>` — checks the resolved packages in `<dir>` against the lock.

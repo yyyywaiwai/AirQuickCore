@@ -9,7 +9,7 @@
 | smhasher | `61a0530f28277f2e850bfc39600ce61d02b518de` |
 | ukey2 | `34c625a1476cfe04e5372be9af175fec74b6339b` |
 
-`patches/nearby-cumulative.patch` は Nearby 本体に対する累積差分（新規ファイルを含む）、`patches/protobuf-pac.patch` は protobuf submodule に対する別差分。BLE・L2CAP 広告取得、raw token、epoch と受信前 gate、arm64e PAC 対応などを含む。`scripts/prepare-nearby-sdk.sh` は commit と submodule から一時 tree を生成し、両 patch を適用して `source-files.sha256` と `source-symlinks.tsv` を検証した後、`.build/nearby-sdk-product` に配置する。既に生成済みの場合も内容と余分なファイルの有無を確認し、異なれば上書きせず失敗する。`git archive` は protobuf upstream の `export-ignore` に従い compatibility / C# compatibility の 26 ファイルを省く。製品の C++ build 入力には含まれず、展開された 6,080 ファイルを検証する。
+`patches/nearby-cumulative.patch` は Nearby 本体に対する累積差分（新規ファイルを含む）、`patches/protobuf-pac.patch` は protobuf submodule に対する別差分。BLE・L2CAP 広告取得、raw token、epoch と受信前 gate、arm64e PAC 対応などを含む。`scripts/prepare-nearby-sdk.sh` は commit と submodule から一時 tree を生成し、両 patch を適用して `source-files.sha256` と `source-symlinks.tsv` を検証した後、`.build/nearby-sdk-product` に配置する。既に生成済みの場合も内容と余分なファイルの有無を確認し、現在の固定入力と異なれば準備時に保存した manifest と照合する。保存時の内容から変更がなければ以前の pin の tree とみなして再生成して置き換え、どちらにも一致しなければ上書きせず失敗する。`git archive` は protobuf upstream の `export-ignore` に従い compatibility / C# compatibility の 26 ファイルを省く。製品の C++ build 入力には含まれず、展開された 6,080 ファイルを検証する。
 
 通常 `./scripts/build-package.sh` が自動実行する。offline では既存 `.build/nearby-p2p-prototype/nearby` の Git object を再利用するか、`AQ_NEARBY_SOURCE` で同じ各 commit を含む clone を指定する。なければ通常の `--auto` は GitHub から取得する。明示的にネットワークを使わない場合は `./scripts/prepare-nearby-sdk.sh --offline` を先に実行する。認証情報は script に記録しない。
 

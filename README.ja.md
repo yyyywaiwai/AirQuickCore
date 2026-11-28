@@ -31,7 +31,7 @@ git submodule update --init --recursive
 
 ## スクリプト
 
-- `scripts/prepare-nearby-sdk.sh [--auto|--offline|--online]` — 固定した Google Nearby ソースを再構成して AirQuick のパッチを適用し、検証したツリーを `.build/nearby-sdk-product` に置きます。ソースの場所は `AQ_NEARBY_SOURCE`（既定 `.build/nearby-p2p-prototype/nearby`）。
+- `scripts/prepare-nearby-sdk.sh [--auto|--offline|--online]` — 固定した Google Nearby ソースを再構成して AirQuick のパッチを適用し、検証したツリーを `.build/nearby-sdk-product` に置きます。以前の pin で作ったツリーが変更されずに残っていれば自動で再生成し、変更されたツリーは失敗とします。ソースの場所は `AQ_NEARBY_SOURCE`（既定 `.build/nearby-p2p-prototype/nearby`）。
 - `scripts/resolve-packages.sh <dir>` — SDK の準備、Xcode プロジェクト生成、固定した SwiftPM 依存関係の `<dir>` への解決とロック検証を行います。
 - `scripts/build-framework.sh` — iOS 向け Release `AirQuickCore.framework` をビルドします。`AQ_CORE_DERIVED_DATA`（既定 `.build/core-p2p`）、`AQ_SOURCE_PACKAGES_DIR`（既定 `$AQ_CORE_DERIVED_DATA/SourcePackages`）。
 - `scripts/verify-swiftpm-lock.sh <dir>` — `<dir>` の解決済みパッケージをロックと照合します。
