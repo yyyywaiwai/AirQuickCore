@@ -16,8 +16,8 @@ tests/p2p-sdk/test-receive-sdk.sh
 tests/p2p-sdk/test-default-deny-full-sdk.sh
 ```
 
-SDK の作業ツリーは既定で `.build/nearby-p2p-prototype/nearby`。別の場所では
-`AQ_NEARBY_SDK` に設定する。Google Nearby upstream `b49afe2` に本プロジェクトの
+SDK の作業ツリーは既定で `.build/nearby-p2p-prototype/nearby`。別の場所にある場合は
+`AQ_NEARBY_SDK` にその場所を設定する。Google Nearby upstream `b49afe2` に本プロジェクトの
 実験用 patch を適用したソースと、その固定版依存 checkout が必要。patch の組立てと
 完全ビルドは packaging 側の手順に従う。
 `receive-sdk` と `publication-lease` の既定は製品ソースの `.build/nearby-sdk-product`。
@@ -33,7 +33,7 @@ SDK の作業ツリーは既定で `.build/nearby-p2p-prototype/nearby`。別の
 - control は SDK の変更済み C++ 16 unit をコンパイルし、以前の macOS SDK build
   `.build/nearby-p2p-prototype/sdk-build/out` の残りの object とリンクする。SDK の
   prebuilt objects、abseil checkout、protobuf 等が必要で、完全な macro 一致ビルドの
-  代替ではない。テスト専用 `AQ_CONTROL_TEST_HOOKS` を定義し production には含めない。
+  代替ではない。テスト専用の `AQ_CONTROL_TEST_HOOKS` を定義し、production には含めない。
 
 receive-sdk は実 SDK 受信・budget・同一 pending identity・disconnect の 34 ケース。受信成功後の切断、BYTES の保存前後の切断、取消、SDK のリセット、未完の複数ファイルを含む。
 こちらも共通の prebuilt objects を利用するため完全ビルドではない。ここでの成功は iOS
