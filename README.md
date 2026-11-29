@@ -195,6 +195,8 @@ Two consumption modes exist today:
 
 macOS, Xcode, XcodeGen, and network access on the first run (Google Nearby source and SwiftPM dependencies).
 
-## Third-party notices
+## License
+
+Original work in AirQuickCore is licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE). Third-party code and assets retain their respective licenses.
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Quick Share and AirDrop are trademarks of their respective owners; this project is not affiliated with Google or Apple.

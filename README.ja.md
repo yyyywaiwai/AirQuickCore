@@ -195,6 +195,8 @@ git submodule update --init --recursive
 
 macOS、Xcode、XcodeGen。初回は Google Nearby ソースと SwiftPM 依存関係の取得にネットワークが必要です。
 
-## 依存コードのライセンス
+## ライセンス
+
+AirQuickCore の独自部分には [GNU Affero General Public License v3.0（AGPL-3.0-only）](LICENSE) が適用されます。第三者のコードや素材には、それぞれのライセンスが適用されます。
 
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。Quick Share と AirDrop はそれぞれの所有者の商標であり、このプロジェクトは Google および Apple とは無関係です。
