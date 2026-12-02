@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
   if (argc > 1 && std::string(argv[1]) == "wifi-band") { RunWifiBandAdvertisement(); return 0; }
   if (argc > 1 && std::string(argv[1]) == "retired-channel") { nearby::connections::AQEndpointLoopFixture::Run(); return 0; }
   if (argc > 1 && std::string(argv[1]) == "upgrade-write") { RunUpgradeWriteRetry(); return 0; }
-  if (argc > 1 && std::string(argv[1]) == "bandwidth-wait") RunLargeFileBandwidthWait();
+  if (argc > 1 && std::string(argv[1]) == "bandwidth-wait") RunFileBandwidthWait();
   if (argc > 1 && std::string(argv[1]) == "file") { RunFileCloseRace(); return 0; }
   if (argc > 1 && std::string(argv[1]) == "bwu") RunBwuEpoch();
   if (argc > 1 && std::string(argv[1]) == "pcp") RunPcpRace();

@@ -129,9 +129,9 @@ static void RunUpgradeWriteRetry() {
   puts("real epoch-bound write retries identical data/control on one BWU replacement; reconnect and stale epoch reject PASS");
 }
 
-static void RunLargeFileBandwidthWait() {
+static void RunFileBandwidthWait() {
   char path[]="/tmp/aq-bandwidth-wait.XXXXXX"; int fd=mkstemp(path); assert(fd>=0);
-  assert(!ftruncate(fd,8*1024*1024)); close(fd);
+  assert(!ftruncate(fd,2*1024*1024)); close(fd);
   auto *pipe=new decltype(nearby::CreatePipe())(nearby::CreatePipe());
   auto *client=new ClientProxy(); auto *channels=new EndpointChannelManager();
   auto *endpoints=new EndpointManager(channels); auto *manager=new PayloadManager(*endpoints);
@@ -159,6 +159,6 @@ static void RunLargeFileBandwidthWait() {
   assert(client->AQOnBandwidthChanged("peer",Medium::WIFI_HOTSPOT,44));
   for(int i=0;i<500&&!success;i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
   assert(success==1 && channel->writes>cancelControlWrites); assert(!unlink(path));
-  puts("real large-file scheduler waits for agreed Wi-Fi; cancellation stays responsive; next file resumes PASS");
+  puts("real small-file scheduler waits for agreed Wi-Fi; cancellation stays responsive; next file resumes PASS");
   fflush(stdout); std::_Exit(0);
 }

@@ -87,7 +87,7 @@ sequenceDiagram
 - AirQuickCore sends random bytes in `PAIRED_KEY_ENCRYPTION` and answers with the status `UNABLE` in `PAIRED_KEY_RESULT`.
 - `INTRODUCTION` carries either a list of files (name, size, MIME type and payload ID each) or exactly one text or URL item. Received `CERTIFICATE_INFO` and `PROGRESS_UPDATE` frames are ignored.
 - As a receiver, AirQuickCore sends `RESPONSE` with `ACCEPT` or `REJECT`. As a sender, it treats `REJECT`, `NOT_ENOUGH_SPACE`, `UNSUPPORTED_ATTACHMENT_TYPE` and `TIMED_OUT` as a decline.
-- Files travel as FILE payloads, a text or a URL as one BYTES payload. A file of 8 MiB or more is not started over BLE while an upgrade to the Wi-Fi hotspot is possible: the patched SDK waits up to 60 seconds for the upgrade and fails the payload if it does not happen.
+- Files travel as FILE payloads, a text or a URL as one BYTES payload. When the connection starts over BLE or BLE L2CAP and supports a Wi-Fi hotspot upgrade, the SDK waits up to 60 seconds before starting any non-empty file. If the connection is still waiting for the upgrade at the deadline, the SDK fails the payload.
 - There is no "saved" message. The receiver disconnects after it has verified and published everything, and the sender reports success when the receiver disconnects after all payloads were delivered. That disconnect is the completion signal, not proof that the receiving application stored the content.
 - `CANCEL` can be sent by either side at any time and ends the transfer as cancelled.
 - A connection request, including one automatic retry, has 60 seconds. After its payloads are delivered, the sender waits up to 60 seconds for the disconnect.

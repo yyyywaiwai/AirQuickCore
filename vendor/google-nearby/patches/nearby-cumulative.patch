@@ -1782,7 +1782,7 @@ index a999511..83e3f1a 100644
        LOG(INFO)
            << "BleAdvertisement doesn't match on expected service_id_hash; "
 diff --git a/connections/implementation/payload_manager.cc b/connections/implementation/payload_manager.cc
-index c0d11ea..70ef256 100644
+index c0d11ea..9c946e2 100644
 --- a/connections/implementation/payload_manager.cc
 +++ b/connections/implementation/payload_manager.cc
 @@ -202,6 +202,29 @@
@@ -1790,10 +1790,10 @@ index c0d11ea..70ef256 100644
        pending_payload.GetOutgoingInternalPayload();
 
 +#if defined(AQ_INGRESS_GATE_EXPERIMENT)
-+  // Large files start on the agreed Wi-Fi path, not a BLE stream being retired by BWU.
++  // Keep BLE free for negotiation while iOS joins the Android hotspot.
 +  if (next_chunk_offset == 0 && pending_payload.AQEpoch() &&
 +      outgoing_payload->GetType() == PayloadTransferFrame::PayloadHeader::FILE &&
-+      outgoing_payload->GetTotalSize() >= 8 * 1024 * 1024 && available_endpoint_ids.size() == 1) {
++      outgoing_payload->GetTotalSize() > 0 && available_endpoint_ids.size() == 1) {
 +    const auto& endpoint_id = available_endpoint_ids.front();
 +    auto waiting = [&] {
 +      Medium medium = client->GetConnectedMedium(endpoint_id);

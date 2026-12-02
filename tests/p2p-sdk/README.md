@@ -8,6 +8,7 @@ tests/p2p-sdk/test-reservation-holder.sh
 tests/p2p-sdk/test-publication-lease.sh
 tests/p2p-sdk/test-l2cap-disconnection.sh
 python3 tests/p2p-sdk/test-discovery-recovery.py
+python3 tests/p2p-sdk/test-outgoing-wifi.py
 tests/p2p-sdk/test-file-payload-utf8.sh
 tests/p2p-sdk/test-channel-framing.sh
 tests/p2p-sdk/test-wifi-stream-memory.sh
@@ -24,6 +25,7 @@ SDK の作業ツリーは既定で `.build/nearby-p2p-prototype/nearby`。別の
 
 - bridge は実 Swift `ConnectionManager` / `Discoverer` と mock SDK の結合試験。
 - discovery-recovery は製品のL2CAP広告取得分岐・Apple広告デコード・LAN初期化を抽出して実行し、失敗時のGATT切替、空または別サービスのデータとlocal nameの併存、peer-to-peer有効化を検査する。探索用centralと転送用centralの分離・遅延callbackの無効化はソース検査で、実際の無線接続は対象外。
+- outgoing-wifi は製品 SDK の送信待機処理を抽出し、BLE と BLE L2CAP からの切り替え、タイムアウト、取消、再接続、待機しない条件を検査する。既定は `.build/nearby-sdk-product`。引数で AirQuickApp の生成済み SDK も指定できる。
 - reservation は実 ObjC holder と dispatch queue の所有期間試験。
 - publication-lease は実 ObjC lease と C++ policy を使い、所有権の一度限りの取得、SDK の受信成功を伴わない公開の拒否、数値の検査、解放時の未公開ファイル削除を確認する。
 - file-payload-utf8 は製品のファイル変換メソッドを抽出し、ASCII 既定環境で Unicode 名と欠損値を検査する。C++ payload とファイル IO は mock。
@@ -62,7 +64,7 @@ Swift → Objective-C → C++ 経路で未知 endpoint の登録・保存・公�
 
 ## 2026-11-02 の追加回帰
 
-- `test-epoch-control.sh`: epoch を保持した BWU、WPA 保護 Hotspot 用のモード選択、旧接続の操作拒否、同じ epoch 内でのデータ・制御フレーム再送、共有 InputFile の Read/Close 競合 256 回、大容量ファイルの Wi-Fi 待機・キャンセル・再開を確認する。共有 file.cc とプラットフォーム wrapper の両 object を製品ソースから置き換える。
+- `test-epoch-control.sh`: epoch を保持した BWU、WPA 保護 Hotspot 用のモード選択、旧接続の操作拒否、同じ epoch 内でのデータ・制御フレーム再送、共有 InputFile の Read/Close 競合 256 回、2 MiB ファイルの Wi-Fi 待機・キャンセル・再開を確認する。共有 file.cc とプラットフォーム wrapper の両 object を製品ソースから置き換える。
 - `test-epoch-bridge.sh`: 発行済み epoch のあるキャンセルでも callback を無期限に待たず、期限後に次の要求を開始できることと、遅延 callback が新 epoch を消さないことを確認する。
 - `test-l2cap-disconnection.sh`: 探索で転送用チャネルを置き換えないことと、BLE 一時停止・再開が探索 callback と UUID を保持することを実メソッドで確認する。
 - `test-socket-write-deadline.sh`: 実 TCP send メソッドを使用し、6 秒後に完了する書き込みが成功することを確認する。実 Wi-Fi の転送試験ではない。

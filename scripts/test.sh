@@ -18,6 +18,7 @@ swiftc Sources/AirQuickCore/AQPayloadBuffer.swift tests/core/PayloadBufferTests.
 ./tests/core/test-p2p-adapter.sh
 ./tests/p2p-sdk/test-l2cap-disconnection.sh
 python3 ./tests/p2p-sdk/test-discovery-recovery.py
+python3 ./tests/p2p-sdk/test-outgoing-wifi.py
 ./tests/p2p-sdk/test-file-payload-utf8.sh
 ./tests/p2p-sdk/test-publication-lease.sh
 ./tests/p2p-sdk/test-channel-framing.sh

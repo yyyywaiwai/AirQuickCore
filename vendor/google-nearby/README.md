@@ -17,10 +17,10 @@
 
 固定された入力の SHA-256 は次のとおり。
 
-- `patches/nearby-cumulative.patch`: `9b51fe1ca48751b1be5701245588ad60dab96a2599b4d8685145ec2add2b23d5`
+- `patches/nearby-cumulative.patch`: `7c08c1f3e2436d1c4d804423006c133f694183c85fcd0c1eb47e4f458b4305f2`
 - `patches/protobuf-pac.patch`: `1e406c3b754c03f352cd7c14c17754e6814160aa3d28c06867a94ecd471f9b8b`
 - `Package.resolved`: `e62aab630a47d398c1b64b95f846da76d70f52329e4d3475f3dbf02c460e99c9`
-- `source-files.sha256`: `da49b3896146dedc7c94a3483eed44b0cb185aadef9a4d03a4702ae2cd84f55b`
+- `source-files.sha256`: `44eb74aeddfc5722cdaf2b8ccdbaf4abde597d4683acb8901a9654552d845c35`
 - `source-symlinks.tsv`: `3ead27cda666a395fafcd05f7b070ab3347f092a2a74d7a5e0adc14efc3c34be`
 
 `Package.resolved` は consumer Xcode project の SwiftPM lock で、abseil、BoringSSL、SwiftProtobuf、SwiftECC、BigInt、ASN1 の 6 件の revision を固定する。build script は XcodeGen 後に生成 project の workspace に lock を配置し、解決後・build 後の checkout HEAD と tracked / untracked 差分を検査する。Xcode の Package.resolved 自動更新や branch 最新版への追従を許可しない。Xcode build は SDK の全 C/C++/ObjC++ に `AQ_INGRESS_GATE_EXPERIMENT=1` と `AQ_P2P_GRAPH_READY=1` を渡し、Swift importer と 4 つの製品条件も検査する。host のコンパイル成功だけでは、実機での互換性や安全性を保証しない。
