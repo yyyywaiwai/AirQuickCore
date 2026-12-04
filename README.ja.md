@@ -154,7 +154,7 @@ tweak が使うのは、`scripts/build-framework.sh` でビルドした arm64 �
 
 2 台が使える共通の LAN がない場合、接続は BLE で始まり、SDK が Android 端末の作る Wi-Fi ネットワークへ切り替えます。Android 端末はネットワークの名前とパスワードを接続中の経路で送ります。2 つの製品で異なるのは、このネットワークに参加する方法だけです。
 
-- AirQuickApp は SDK のホットスポット接続の実装を独自のもの（アプリのリポジトリの `scripts/nearby-app/GNCHotspotMedium.m`）に置き換え、公開 API の `NEHotspotConfiguration` を使います。iOS がネットワークへの参加確認を表示し、30 秒応答がなければ試行を打ち切ります。アプリが追加した設定は、転送が終わると削除します。この方法には Hotspot Configuration の entitlement が必要で、アプリにはありますが、共有拡張にはありません。
+- AirQuickApp は SDK のホットスポット接続の実装を独自のもの（アプリのリポジトリの `scripts/nearby-app/GNCHotspotMedium.m`）に置き換え、公開 API の `NEHotspotConfiguration` を使います。iOS がネットワークへの参加確認を表示し、30 秒応答がなければ試行を打ち切ります。アプリが追加した設定は、転送が終わると削除します。Hotspot Configuration の権限を付けるのはアプリ本体だけです。共有拡張にも権限を付けて試しましたが、iPadOS 27.0.1 では参加確認が表示されず、エラー 11 で接続できませんでした。
 - AirQuickTweak はこの API を使いません。パッチを適用した SDK は実行時に `AQHotspotConnection` という名前のクラスを探します。このクラスは tweak が提供し、要求をローカルの UNIX ソケット経由で tweak の root ヘルパー `AirQuickWiFiHelper` へ渡します。ヘルパーは MobileWiFi を使ってネットワークに参加し、WPA で保護されたネットワークだけを受け付け、終了後に元のネットワークへ戻します。
 
 この経路について調査記録から言えるのは、Wi-Fi のリンクが WPA で保護されていることです。ファイルのデータが UKEY2 の鍵でさらに暗号化されていることまでは、記録から確認できていません。
