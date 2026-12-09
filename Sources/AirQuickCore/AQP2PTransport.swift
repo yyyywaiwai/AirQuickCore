@@ -324,7 +324,10 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
         inFlightRequests[peer] = requestID
         // One deadline covers both attempts; retry only before an epoch or payload exists.
         if requestWaitTimer == nil { armRequestTimeout(peer: peer, generation: g) }
-        #if AIRQUICK_APP_PUBLIC_TRANSPORT
+        #if AIRQUICK_APP_EXTENSION
+        // Discover over BLE, but the extension has no hotspot handoff after a BLE connection.
+        let requestMediums: Set<Medium> = [.wifiLAN]
+        #elseif AIRQUICK_APP_PUBLIC_TRANSPORT
         let requestMediums: Set<Medium> = requestAttempts == 1 ? mediums : [.ble, .wifiHotspot]
         #else
         let requestMediums = mediums

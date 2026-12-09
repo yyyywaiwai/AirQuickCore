@@ -277,7 +277,12 @@ final class MockGate: AQP2PIngressGate {
         adapter.send(to: "peer", content: .text("hello"), identifier: "busy")
         adapter.refreshLocalIdentity(); precondition(manager.advertisingStops == 1)
         wait { manager.requests == 1 }
-        precondition(manager.requestInfos[0] == manager.advertisingInfos[1] && manager.requestMediums == [expectedMediums])
+        precondition(manager.requestInfos[0] == manager.advertisingInfos[1])
+        #if AIRQUICK_APP_EXTENSION
+        precondition(manager.requestMediums == [[.wifiLAN]])
+        #else
+        precondition(manager.requestMediums == [expectedMediums])
+        #endif
         adapter.cancelOutgoing("busy")
         adapter.refreshLocalIdentity(); precondition(manager.advertisingStops == 1) // SDK request still in flight.
         manager.terminateRequest(manager.requestIDs[0]); wait { manager.requestTerminators.isEmpty }
@@ -660,7 +665,9 @@ final class MockGate: AQP2PIngressGate {
         immediate.stopDiscovery()
         wait { immediateEvents.contains { $0["id"] as? String == "immediate" && $0["state"] as? String == "failed" } && immediateManager.discoveryStops == 1 }
         precondition(immediateManager.requests == 2) // Bounded pre-epoch retry, then terminal failure.
-        #if AIRQUICK_APP_PUBLIC_TRANSPORT
+        #if AIRQUICK_APP_EXTENSION
+        precondition(immediateManager.requestMediums == [[.wifiLAN], [.wifiLAN]])
+        #elseif AIRQUICK_APP_PUBLIC_TRANSPORT
         precondition(immediateManager.requestMediums == [[.ble, .wifiLAN, .wifiHotspot], [.ble, .wifiHotspot]])
         #else
         precondition(immediateManager.requestMediums == [[.ble, .wifiLAN, .wifiHotspot], [.ble, .wifiLAN, .wifiHotspot]])

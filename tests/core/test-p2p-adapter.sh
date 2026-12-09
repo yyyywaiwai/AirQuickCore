@@ -30,3 +30,4 @@ grep -Eq 'AirQuick: p2p failure phase=5 site=[1-9][0-9]*$' "$dir/adapter.log"
 (cd "$dir" && xcrun swift run --scratch-path "$dir/build" -Xswiftc -DAIRQUICK_APP_PUBLIC_TRANSPORT Fixture --app-stop-receiving-test)
 # The full app configuration must also exercise advertising, discovery and requests.
 (cd "$dir" && xcrun swift run --scratch-path "$dir/build" -Xswiftc -DAIRQUICK_APP_PUBLIC_TRANSPORT Fixture)
+(cd "$dir" && xcrun swift run --scratch-path "$dir/build" -Xswiftc -DAIRQUICK_APP_PUBLIC_TRANSPORT -Xswiftc -DAIRQUICK_APP_EXTENSION Fixture)

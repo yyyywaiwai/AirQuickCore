@@ -15,9 +15,9 @@ PROTO="$VENDOR/patches/protobuf-pac.patch"
 FILES="$VENDOR/source-files.sha256"
 LINKS="$VENDOR/source-symlinks.tsv"
 check_hash() { [[ "$(shasum -a 256 "$1" | awk '{print $1}')" == "$2" ]] || { echo "Hash mismatch: $1" >&2; exit 1; }; }
-check_hash "$TOP" 9b51fe1ca48751b1be5701245588ad60dab96a2599b4d8685145ec2add2b23d5
+check_hash "$TOP" a2bbafdc1a3f4d30db4db59b1af53f7987ed0ada79d0dcd839d6f27f9065a98b
 check_hash "$PROTO" 1e406c3b754c03f352cd7c14c17754e6814160aa3d28c06867a94ecd471f9b8b
-check_hash "$FILES" da49b3896146dedc7c94a3483eed44b0cb185aadef9a4d03a4702ae2cd84f55b
+check_hash "$FILES" a6faa6ffa4bd2174dc936fcf16d595ddaf4c719ea45b1207393665a8992a8d0a
 check_hash "$LINKS" 3ead27cda666a395fafcd05f7b070ab3347f092a2a74d7a5e0adc14efc3c34be
 mkdir -p "$ROOT/.build"
 TMP="$(mktemp -d "$ROOT/.build/.nearby-prepare.XXXXXX")"

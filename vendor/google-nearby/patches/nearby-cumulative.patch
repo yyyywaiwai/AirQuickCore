@@ -6623,3 +6623,61 @@ diff --git a/internal/platform/implementation/apple/wifi.h b/internal/platform/i
 -  WifiMedium() = default;
 +  WifiMedium() { information_.ap_frequency = -1; }
    ~WifiMedium() override = default;
+diff --git a/internal/platform/implementation/apple/Mediums/WiFiCommon/GNCNWFramework.m b/internal/platform/implementation/apple/Mediums/WiFiCommon/GNCNWFramework.m
+--- a/internal/platform/implementation/apple/Mediums/WiFiCommon/GNCNWFramework.m
++++ b/internal/platform/implementation/apple/Mediums/WiFiCommon/GNCNWFramework.m
+@@ -227,40 +227,17 @@
+                                    [browseResultWrapper getChangesFrom:old_result to:new_result];
+-                               switch (change) {
+-                                 case nw_browse_result_change_identical:
+-                                 case nw_browse_result_change_interface_added:
+-                                 case nw_browse_result_change_interface_removed:
+-                                   break;
+-                                 case nw_browse_result_change_result_added: {
+-                                   NSString *name;
+-                                   NSDictionary<NSString *, NSString *> *txtRecords;
+-                                   if (GNCExtractServiceFromBrowseResult(new_result, &name,
+-                                                                         &txtRecords)) {
+-                                     serviceFoundHandler(name, txtRecords);
+-                                   }
+-                                   break;
++                               // Network.framework can report a TXT and interface change together.
++                               if (old_result && (change & (nw_browse_result_change_result_removed |
++                                                            nw_browse_result_change_txt_record_changed))) {
++                                 NSString *name;
++                                 NSDictionary<NSString *, NSString *> *txtRecords;
++                                 if (GNCExtractServiceFromBrowseResult(old_result, &name, &txtRecords)) {
++                                   serviceLostHandler(name, txtRecords);
+                                  }
+-                                 case nw_browse_result_change_txt_record_changed: {
+-                                   NSString *oldName;
+-                                   NSDictionary<NSString *, NSString *> *oldTxtRecords;
+-                                   if (GNCExtractServiceFromBrowseResult(old_result, &oldName,
+-                                                                         &oldTxtRecords)) {
+-                                     serviceLostHandler(oldName, oldTxtRecords);
+-                                   }
+-
+-                                   NSString *newName;
+-                                   NSDictionary<NSString *, NSString *> *newTxtRecords;
+-                                   if (GNCExtractServiceFromBrowseResult(new_result, &newName,
+-                                                                         &newTxtRecords)) {
+-                                     serviceFoundHandler(newName, newTxtRecords);
+-                                   }
+-                                   break;
+-                                 }
+-                                 case nw_browse_result_change_result_removed: {
+-                                   NSString *name;
+-                                   NSDictionary<NSString *, NSString *> *txtRecords;
+-                                   if (GNCExtractServiceFromBrowseResult(old_result, &name,
+-                                                                         &txtRecords)) {
+-                                     serviceLostHandler(name, txtRecords);
+-                                   }
+-                                   break;
++                               }
++                               if (new_result && (change & (nw_browse_result_change_result_added |
++                                                            nw_browse_result_change_txt_record_changed))) {
++                                 NSString *name;
++                                 NSDictionary<NSString *, NSString *> *txtRecords;
++                                 if (GNCExtractServiceFromBrowseResult(new_result, &name, &txtRecords)) {
++                                   serviceFoundHandler(name, txtRecords);
+                                  }

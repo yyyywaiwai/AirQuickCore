@@ -63,6 +63,8 @@ int main() {
 '''
 medium = (sdk / 'internal/platform/implementation/apple/Mediums/BLE/GNCBLEMedium.m').read_text()
 base64 = sdk / 'internal/platform/implementation/apple/Mediums/BLE/NSData+GNCWebSafeBase64.m'
+framework = (sdk / 'internal/platform/implementation/apple/Mediums/WiFiCommon/GNCNWFramework.m').read_text()
+browse_changes = framework.split('[browseResultWrapper getChangesFrom:old_result to:new_result];', 1)[1].split('}];', 1)[0]
 objc = r'''
 #import <Foundation/Foundation.h>
 #import <CoreBluetooth/CoreBluetooth.h>
@@ -121,7 +123,23 @@ objc = r'''
 @end
 struct WifiLanMedium { GNCNWFramework *medium_; WifiLanMedium(); };
 ''' + method((sdk / 'internal/platform/implementation/apple/wifi_lan.mm').read_text(), 'WifiLanMedium::WifiLanMedium()') + r'''
+static BOOL GNCExtractServiceFromBrowseResult(NSString *result, NSString **name, NSDictionary **records) {
+ if (!result) return NO;
+ *name = result; *records = @{}; return YES;
+}
+static NSString *events(nw_browse_result_change_t change, NSString *old_result, NSString *new_result) {
+ NSMutableString *events = [NSMutableString string];
+ auto serviceLostHandler = ^(NSString *name, NSDictionary *records) { [events appendFormat:@"-%@", name]; };
+ auto serviceFoundHandler = ^(NSString *name, NSDictionary *records) { [events appendFormat:@"+%@", name]; };
+''' + browse_changes + r'''
+ return events;
+}
 int main() { @autoreleasepool {
+ auto txt = nw_browse_result_change_txt_record_changed, iface = nw_browse_result_change_interface_added;
+ NSCAssert([events(txt | iface, @"old", @"new") isEqual:@"-old+new"], @"refresh LAN hint on combined TXT/interface change");
+ NSCAssert([events(nw_browse_result_change_result_added, nil, @"new") isEqual:@"+new"], @"added");
+ NSCAssert([events(nw_browse_result_change_result_removed, @"old", nil) isEqual:@"-old"], @"removed");
+ NSCAssert([events(iface, @"old", @"new") isEqual:@""], @"unchanged TXT");
  [[Decoder new] run];
  WifiLanMedium wifi; NSCAssert(wifi.medium_.peer, @"LAN also includes peer-to-peer");
  puts("PASS production Apple advertisement decoding and peer-to-peer setup");
