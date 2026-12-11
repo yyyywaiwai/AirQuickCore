@@ -15,12 +15,14 @@
 
 受信登録後は `aqRetainIncoming(endpoint:epoch:)` でローカルの保存・公開用 lease を一度だけ取得する。lease はネットワーク接続を保持せず、相手の切断後も受信済みデータの保存・検証・一括公開を完了できる。対象ファイルは SDK の受信成功と inode・サイズの検査を通過してから公開する。取消・解放・SDK のリセットでは未公開ファイルを削除する。ネットワークからの受信には引き続き接続中の epoch が必要。
 
+BLE の切断後にソケットやストリームの解放が遅れた場合は、Debug ビルドでもプロセスを終了せず警告を記録する。
+
 固定された入力の SHA-256 は次のとおり。
 
-- `patches/nearby-cumulative.patch`: `a2bbafdc1a3f4d30db4db59b1af53f7987ed0ada79d0dcd839d6f27f9065a98b`
+- `patches/nearby-cumulative.patch`: `8cb1161e7027f90ed6793b877526ad0740055c3dc956af2001040844aaf51389`
 - `patches/protobuf-pac.patch`: `1e406c3b754c03f352cd7c14c17754e6814160aa3d28c06867a94ecd471f9b8b`
 - `Package.resolved`: `e62aab630a47d398c1b64b95f846da76d70f52329e4d3475f3dbf02c460e99c9`
-- `source-files.sha256`: `a6faa6ffa4bd2174dc936fcf16d595ddaf4c719ea45b1207393665a8992a8d0a`
+- `source-files.sha256`: `97b2c78863c176c5bf337299b51ceef872db3a1238644864da1934604b7da9fb`
 - `source-symlinks.tsv`: `3ead27cda666a395fafcd05f7b070ab3347f092a2a74d7a5e0adc14efc3c34be`
 
 `Package.resolved` は consumer Xcode project の SwiftPM lock で、abseil、BoringSSL、SwiftProtobuf、SwiftECC、BigInt、ASN1 の 6 件の revision を固定する。build script は XcodeGen 後に生成 project の workspace に lock を配置し、解決後・build 後の checkout HEAD と tracked / untracked 差分を検査する。Xcode の Package.resolved 自動更新や branch 最新版への追従を許可しない。Xcode build は SDK の全 C/C++/ObjC++ に `AQ_INGRESS_GATE_EXPERIMENT=1` と `AQ_P2P_GRAPH_READY=1` を渡し、Swift importer と 4 つの製品条件も検査する。host のコンパイル成功だけでは、実機での互換性や安全性を保証しない。

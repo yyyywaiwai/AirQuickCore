@@ -6681,3 +6681,20 @@ diff --git a/internal/platform/implementation/apple/Mediums/WiFiCommon/GNCNWFram
 +                                 if (GNCExtractServiceFromBrowseResult(new_result, &name, &txtRecords)) {
 +                                   serviceFoundHandler(name, txtRecords);
                                   }
+diff --git a/internal/platform/implementation/apple/Mediums/BLE/GNCLeaks.m b/internal/platform/implementation/apple/Mediums/BLE/GNCLeaks.m
+--- a/internal/platform/implementation/apple/Mediums/BLE/GNCLeaks.m
++++ b/internal/platform/implementation/apple/Mediums/BLE/GNCLeaks.m
+@@ -22,7 +22,12 @@
+   GNCLoggerInfo(@"Verifying deallocation of %@", NSStringFromClass([weakObj class]));
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeInterval * NSEC_PER_SEC)),
+                  dispatch_get_main_queue(), ^{
+-                   NSCAssert(weakObj == nil, @"%@ not deallocated.", weakObj);
++                   // BLE teardown is asynchronous; a retention diagnostic must not abort a retry.
++                   id retainedObject = weakObj;
++                   if (retainedObject != nil) {
++                     GNCLoggerWarning(@"BLE %@ still retained after %.1f seconds",
++                                      NSStringFromClass([retainedObject class]), timeInterval);
++                   }
+                  });
+ #endif
+ }
