@@ -82,6 +82,7 @@ public struct FileMetadata{
 	public let name:String
 	public let size:Int64
 	public let mimeType:String
+    public internal(set) var parentFolder: String = ""
 }
 
 struct FoundServiceInfo{

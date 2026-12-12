@@ -5,7 +5,7 @@ import Foundation
     let g = UUID(), other = UUID(), token = Data(repeating: 0x42, count: 32)
     do { _ = try AQP2PSession(generation:g,role:.sender,rawAuthenticationToken:token,outgoing:.content(.text("x"),id:0)); fatalError("zero ID accepted") } catch {}
     var sender = try AQP2PSession(generation:g, role:.sender, rawAuthenticationToken:token, outgoing:.files([
-        .init(id:1,kind:.file,name:"one.txt",size:3,mimeType:"text/plain",url:URL(fileURLWithPath:"/tmp/one"),bytes:nil),
+        .init(id:1,kind:.file,name:"one.txt",size:3,mimeType:"text/plain",url:URL(fileURLWithPath:"/tmp/one"),bytes:nil,parentFolder:"Album (2024)/Disc 1"),
         .init(id:2,kind:.file,name:"two.txt",size:2,mimeType:"text/plain",url:URL(fileURLWithPath:"/tmp/two"),bytes:nil)]))
     var receiver = try AQP2PSession(generation:g, role:.receiver, rawAuthenticationToken:token)
     func check(_ value: Bool) { precondition(value) }
@@ -109,6 +109,19 @@ import Foundation
     preResponse.v1.connectionResponse.status = .accept
     expectFailure { _ = try early.apply(generation:g,event:.control(preResponse.serializedData())) }
     let intro = firstControl(try sender.apply(generation:g,event:.control(r2)))
+    let folderIntro = try Sharing_Nearby_Frame(serializedData: intro)
+    precondition(folderIntro.v1.introduction.fileMetadata[0].parentFolder == "Album (2024)/Disc 1")
+    precondition(!folderIntro.v1.introduction.fileMetadata[1].hasParentFolder)
+    for invalid in ["../outside", "a/../b", "/absolute", "a\\b", "a\0b", "C:/folder", String(repeating:"a", count:256)] {
+        var bad = folderIntro, target = receiver
+        bad.v1.introduction.fileMetadata[0].parentFolder = invalid
+        expectFailure { _ = try target.apply(generation:g, event:.control(bad.serializedData())) }
+    }
+    var folders = folderIntro, nested = receiver
+    folders.v1.introduction.fileMetadata[1].name = "one.txt"
+    folders.v1.introduction.fileMetadata[1].parentFolder = "Album (2024)//./Disc 2/"
+    _ = try nested.apply(generation:g, event:.control(folders.serializedData()))
+    precondition(nested.items.map(\.relativePath) == ["Album (2024)/Disc 1/one.txt", "Album (2024)/Disc 2/one.txt"])
     var zeroIntro = try Sharing_Nearby_Frame(serializedData:intro); zeroIntro.v1.introduction.fileMetadata[0].payloadID = 0
     var zeroReceiver = receiver
     expectFailure { _ = try zeroReceiver.apply(generation:g,event:.control(zeroIntro.serializedData())) }

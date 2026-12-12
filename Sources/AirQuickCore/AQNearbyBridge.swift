@@ -358,7 +358,7 @@ protocol AQQRTransporting: AnyObject {
     public func obtainUserConsent(for transfer: TransferMetadata, from device: RemoteDeviceInfo) {
         aqBridgeLog("AirQuick: incoming consent ready files=%lu", transfer.files.count)
         emit(["id": transfer.id, "direction": "incoming", "state": "consent", "pin": transfer.pinCode ?? "",
-              "deviceName": device.name, "kind": transfer.kind.rawValue, "files": transfer.files.map { ["name": $0.name, "size": $0.size, "mimeType": $0.mimeType] as [String: Any] },
+              "deviceName": device.name, "kind": transfer.kind.rawValue, "files": transfer.files.map { ["name": $0.name, "size": $0.size, "mimeType": $0.mimeType, "parentFolder": $0.parentFolder] as [String: Any] },
               "textDescription": transfer.textDescription ?? ""])
     }
     public func incomingTransfer(id: String, progress: Double) {

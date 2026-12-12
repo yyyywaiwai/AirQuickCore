@@ -15,7 +15,7 @@ public struct RemoteDeviceInfo {
 public struct TransferMetadata {
     enum Kind: String { case files, text, url }
     let kind: Kind
-    struct File { let name: String; let size: Int; let mimeType: String }
+    struct File { let parentFolder = ""; let name: String; let size: Int; let mimeType: String }
     let id: String; let pinCode: String?; let files: [File]; let textDescription: String?
     init(files: [File], id: String, pinCode: String?, textDescription: String? = nil, kind: Kind = .files) {
         self.files = files; self.id = id; self.pinCode = pinCode; self.textDescription = textDescription; self.kind = kind

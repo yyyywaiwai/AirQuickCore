@@ -315,12 +315,12 @@ class OutboundNearbyConnection:NearbyConnection{
             introduction.v1.introduction.textMetadata.append(AQMakeTextMetadata(payload, id: textPayloadID))
         } else {
             guard case .urls(let urlsToSend) = content else { throw NearbyError.protocolError("Unsupported outgoing content") }
-			for url in urlsToSend{
-				guard url.isFileURL else { throw NearbyError.protocolError("Unsupported outgoing URL shape") }
+            for file in try AQFolderTransfer.expand(urlsToSend) {
+                let url = file.url
 				var meta=Sharing_Nearby_FileMetadata()
 				meta.name=OutboundNearbyConnection.sanitizeFileName(name: url.lastPathComponent)
-				let attrs=try FileManager.default.attributesOfItem(atPath: url.path)
-				meta.size=(attrs[FileAttributeKey.size] as! NSNumber).int64Value
+                meta.size = file.size
+                if !file.parentFolder.isEmpty { meta.parentFolder = file.parentFolder }
 				let typeID=try? url.resourceValues(forKeys: [.typeIdentifierKey]).typeIdentifier
 				meta.mimeType="application/octet-stream"
 				if let typeID=typeID{
@@ -342,7 +342,7 @@ class OutboundNearbyConnection:NearbyConnection{
 				meta.payloadID=Int64.random(in: Int64.min...Int64.max)
 				meta.id=meta.payloadID
                 delivery.addPayload(meta.payloadID)
-				queue.append(OutgoingFileTransfer(payloadID: meta.payloadID, handle: try FileHandle(forReadingFrom: url), totalBytes: meta.size, currentOffset: 0))
+				queue.append(OutgoingFileTransfer(payloadID: meta.payloadID, name: meta.name, parentFolder: file.parentFolder, handle: try FileHandle(forReadingFrom: url), totalBytes: meta.size, currentOffset: 0))
 				introduction.v1.introduction.fileMetadata.append(meta)
 				totalBytesToSend+=meta.size
 			}
@@ -401,6 +401,10 @@ class OutboundNearbyConnection:NearbyConnection{
         transfer.payloadHeader.type = .file
         transfer.payloadHeader.totalSize = file.totalBytes
         transfer.payloadHeader.isSensitive = false
+        if !file.parentFolder.isEmpty {
+            transfer.payloadHeader.fileName = file.name
+            transfer.payloadHeader.parentFolder = file.parentFolder
+        }
         transfer.payloadChunk.offset = file.currentOffset
         let eof = file.currentOffset == file.totalBytes
         if eof {
@@ -439,6 +443,8 @@ class OutboundNearbyConnection:NearbyConnection{
 
 fileprivate struct OutgoingFileTransfer{
 	let payloadID:Int64
+    let name: String
+    let parentFolder: String
 	let handle:FileHandle?
 	let totalBytes:Int64
 	var currentOffset:Int64

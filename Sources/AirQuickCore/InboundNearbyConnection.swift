@@ -372,10 +372,12 @@ class InboundNearbyConnection: NearbyConnection{
 		if frame.v1.introduction.fileMetadata.count>0 && frame.v1.introduction.textMetadata.isEmpty{
             guard frame.v1.introduction.fileMetadata.count <= 1024 else { throw NearbyError.protocolError("Too many files") }
 			for file in frame.v1.introduction.fileMetadata{
-                guard file.size >= 0, file.name.utf8.count <= 255, !file.name.isEmpty, file.name != ".", file.name != "..", !file.name.contains("/"), !file.name.contains("\\"), !file.name.contains("\0"), transferredFiles[file.payloadID] == nil else { throw NearbyError.protocolError("Invalid file metadata") }
+                guard file.size >= 0, AQFolderTransfer.validName(file.name),
+                      let folder = AQFolderTransfer.normalized(file.parentFolder),
+                      transferredFiles[file.payloadID] == nil else { throw NearbyError.protocolError("Invalid file metadata") }
 				let dest=FileManager.default.temporaryDirectory.appendingPathComponent(file.name)
 				totalBytes += Double(file.size)
-                let info=InternalFileInfo(meta: FileMetadata(name: file.name, size: file.size, mimeType: file.mimeType),
+                let info=InternalFileInfo(meta: FileMetadata(name: file.name, size: file.size, mimeType: file.mimeType, parentFolder: folder),
 										  payloadID: file.payloadID,
 										  destinationURL: dest)
 				transferredFiles[file.payloadID]=info
@@ -428,11 +430,14 @@ class InboundNearbyConnection: NearbyConnection{
 	private func acceptTransfer(){
 		do{
             guard currentState == .waitingForUserConsent else { return }
-            let directory = destinationDirectory.resolvingSymlinksInPath()
+            let directory = destinationDirectory.standardizedFileURL
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 			for (id, file) in transferredFiles{
-				let destination = makeFileDestinationURL(directory.appendingPathComponent(file.meta.name))
-                let fd = open(destination.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+                let parent = try AQFolderTransfer.openParent(file.meta.parentFolder, under: directory, create: true)
+                defer { close(parent) }
+                let folder = directory.appendingPathComponent(file.meta.parentFolder, isDirectory: true)
+                let destination = makeFileDestinationURL(folder.appendingPathComponent(file.meta.name, isDirectory: false))
+                let fd = openat(parent, destination.lastPathComponent, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
                 guard fd >= 0 else { throw NearbyError.inputOutput }
                 transferredFiles[id]!.destinationURL = destination
                 transferredFiles[id]!.created = true

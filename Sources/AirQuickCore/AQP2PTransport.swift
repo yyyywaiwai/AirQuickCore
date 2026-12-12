@@ -333,15 +333,14 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AQQRTransporting, Adver
         case .urls(let urls) where urls.allSatisfy(\.isFileURL):
             guard urls.count <= 1024 else { throw AQP2PSession.Failure.unsupported }
             var items: [AQP2PSession.Item] = []; var used = Set<Int64>()
-            for url in urls {
-                let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-                guard let size = (attrs[.size] as? NSNumber)?.int64Value, size >= 0 else { throw AQP2PSession.Failure.unsupported }
+            for file in try AQFolderTransfer.expand(urls) {
+                let url = file.url
                 var id: Int64
                 repeat { id = Int64.random(in: Int64.min...Int64.max) } while id == 0 || used.contains(id)
                 used.insert(id)
                 let typeID = try? url.resourceValues(forKeys: [.typeIdentifierKey]).typeIdentifier
                 let mime = typeID.flatMap { UTType($0)?.preferredMIMEType } ?? "application/octet-stream"
-                items.append(.init(id: id, kind: .file, name: url.lastPathComponent, size: size, mimeType: mime, url: url, bytes: nil))
+                items.append(.init(id: id, kind: .file, name: url.lastPathComponent, size: file.size, mimeType: mime, url: url, bytes: nil, parentFolder: file.parentFolder))
             }
             return .files(items)
         default:
@@ -527,7 +526,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AQQRTransporting, Adver
                 let kind = items.first?.kind
                 let files: [[String: Any]] = items.compactMap { item in
                     if item.kind == .url { return nil }
-                    return ["name": item.kind == .text ? "Shared Text.txt" : item.name, "size": item.size, "mimeType": item.mimeType]
+                    return ["name": item.kind == .text ? "Shared Text.txt" : item.name, "size": item.size, "mimeType": item.mimeType, "parentFolder": item.parentFolder]
                 }
                 var titleBytes = Array((items.first?.name ?? "").utf8.prefix(1024))
                 while String(bytes: titleBytes, encoding: .utf8) == nil { titleBytes.removeLast() }
@@ -541,16 +540,16 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AQQRTransporting, Adver
                 gateWork(peer: peer, epoch: epoch, generation: g, work: {
                     $0.register(peer: peer, epoch: epoch, items: items, directory: destination)
                 }, completion: { [weak self] granted in self?.apply(.grant(granted)) })
-            case .sendFile(let payloadID, let url):
+            case .sendFile(let payloadID, let url, let relativePath):
                 emit(id: id, direction: "outgoing", state: "sending")
                 let g = generation
                 pendingOutgoing.insert(payloadID)
                 #if AIRQUICK_P2P_EPOCH_OPERATIONS
-                manager.aqSendResource(at: url, withName: url.lastPathComponent, endpoint: peer, epoch: originEpoch, id: payloadID) { [weak self] error in
+                manager.aqSendResource(at: url, withName: relativePath, endpoint: peer, epoch: originEpoch, id: payloadID) { [weak self] error in
                     self?.handleSDKError(error, generation: g)
                 }
                 #else
-                tokens[payloadID] = manager.sendResource(at: url, withName: url.lastPathComponent, to: [peer], id: payloadID) { [weak self] error in
+                tokens[payloadID] = manager.sendResource(at: url, withName: relativePath, to: [peer], id: payloadID) { [weak self] error in
                     self?.handleSDKError(error, generation: g)
                 }
                 #endif
@@ -878,8 +877,9 @@ final class AQP2PSDKIngressGate: AQP2PIngressGate {
         var mapping: [Int64: URL] = [:]
         let specs: [[String: Any]] = items.map { item in
             let name = item.kind == .text ? "Shared Text.txt" : item.kind == .url ? "Shared URL" : item.name
-            mapping[item.id] = directory.appendingPathComponent(name, isDirectory: false)
-            return ["payloadID": item.id, "size": item.size, "name": name,
+            let path = item.kind == .file ? item.relativePath : name
+            mapping[item.id] = directory.appendingPathComponent(path, isDirectory: false)
+            return ["payloadID": item.id, "size": item.size, "name": name, "parentFolder": item.parentFolder,
                     "kind": item.kind == .file ? "file" : item.kind == .text ? "text" : "url"]
         }
         guard manager.aqRegisterIncoming(endpoint: peer, epoch: epoch, directoryFD: fd,

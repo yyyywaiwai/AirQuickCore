@@ -20,6 +20,8 @@ struct AQP2PSession {
         let mimeType: String
         let url: URL?
         let bytes: Data?
+        var parentFolder: String = ""
+        var relativePath: String { parentFolder.isEmpty ? name : parentFolder + "/" + name }
     }
     enum Outgoing { case files([Item]), content(AQOutgoingContent, id: Int64) }
     enum Event {
@@ -39,7 +41,7 @@ struct AQP2PSession {
         case sendControl(Data)
         case requestConsent(items: [Item], pin: String)
         case requestFileGrant(items: [Item])
-        case sendFile(id: Int64, url: URL)
+        case sendFile(id: Int64, url: URL, relativePath: String)
         case sendBytes(id: Int64, data: Data)
         case receivedFile(id: Int64, url: URL)
         case receivedFileBytes(id: Int64, data: Data)
@@ -76,7 +78,7 @@ struct AQP2PSession {
         case (.receiver, nil): items = []
         case (.sender, .some(.files(let files))):
             guard !files.isEmpty, files.count <= 1024,
-                  files.allSatisfy({ $0.id != 0 && $0.kind == .file && Self.validName($0.name) && $0.size >= 0 && Self.localFileURL($0.url) && $0.bytes == nil }),
+                  files.allSatisfy({ $0.id != 0 && $0.kind == .file && AQFolderTransfer.validName($0.name) && AQFolderTransfer.normalized($0.parentFolder) == $0.parentFolder && $0.size >= 0 && Self.localFileURL($0.url) && $0.bytes == nil }),
                   Set(files.map(\.id)).count == files.count else { throw Failure.unsupported }
             items = files
         case (.sender, .some(.content(let content, let id))):
@@ -89,9 +91,6 @@ struct AQP2PSession {
     private static func localFileURL(_ url: URL?) -> Bool {
         guard let url = url, url.isFileURL else { return false }
         return url.host == nil || url.host!.isEmpty || url.host!.lowercased() == "localhost"
-    }
-    private static func validName(_ value: String) -> Bool {
-        !value.isEmpty && value != "." && value != ".." && value.utf8.count <= 255 && !value.contains("/") && !value.contains("\\") && !value.contains("\0")
     }
     private static func pinCode(_ token: Data) -> String {
         var hash = 0, multiplier = 1
@@ -150,6 +149,7 @@ struct AQP2PSession {
                 if items[0].kind == .file {
                     intro.v1.introduction.fileMetadata = items.map { item in
                         var m = Sharing_Nearby_FileMetadata(); m.id = item.id; m.payloadID = item.id; m.name = item.name; m.size = item.size; m.mimeType = item.mimeType
+                        if !item.parentFolder.isEmpty { m.parentFolder = item.parentFolder }
                         if item.mimeType.hasPrefix("image/") { m.type = .image }
                         else if item.mimeType.hasPrefix("video/") { m.type = .video }
                         else if item.mimeType.hasPrefix("audio/") { m.type = .audio }
@@ -170,8 +170,9 @@ struct AQP2PSession {
                     guard intro.fileMetadata.count <= 1024 else { throw Failure.unsupported }
                     var ids = Set<Int64>(); var parsed: [Item] = []
                     for m in intro.fileMetadata {
-                        guard m.hasPayloadID, m.payloadID != 0, ids.insert(m.payloadID).inserted, m.hasSize, m.size >= 0, m.hasName, Self.validName(m.name) else { throw Failure.invalidFrame }
-                        parsed.append(Item(id: m.payloadID, kind: .file, name: m.name, size: m.size, mimeType: m.mimeType, url: nil, bytes: nil))
+                        guard m.hasPayloadID, m.payloadID != 0, ids.insert(m.payloadID).inserted, m.hasSize, m.size >= 0, m.hasName,
+                              AQFolderTransfer.validName(m.name), let folder = AQFolderTransfer.normalized(m.parentFolder) else { throw Failure.invalidFrame }
+                        parsed.append(Item(id: m.payloadID, kind: .file, name: m.name, size: m.size, mimeType: m.mimeType, url: nil, bytes: nil, parentFolder: folder))
                     }
                     items = parsed
                 } else if intro.fileMetadata.isEmpty && intro.textMetadata.count == 1 {
@@ -189,7 +190,7 @@ struct AQP2PSession {
                 default: throw Failure.invalidFrame
                 }
                 phase = .payload
-                return items.map { $0.kind == .file ? .sendFile(id: $0.id, url: $0.url!) : .sendBytes(id: $0.id, data: $0.bytes!) }
+                return items.map { $0.kind == .file ? .sendFile(id: $0.id, url: $0.url!, relativePath: $0.relativePath) : .sendBytes(id: $0.id, data: $0.bytes!) }
             default: throw Failure.invalidState
             }
         case .consent(let accepted):

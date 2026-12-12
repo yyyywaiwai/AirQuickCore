@@ -21,10 +21,10 @@ QR コードを読み取って広告を再開するときは、Swift の `Advert
 
 固定された入力の SHA-256 は次のとおり。
 
-- `patches/nearby-cumulative.patch`: `ca34e73bbe951cd029786e5080df24e38c3979e11441f5e6550e7f6c1d97c10f`
+- `patches/nearby-cumulative.patch`: `049bb6b5a6bb5cb3a153a8ee42e81e1fa23f868cc89023df1087e20ef6f02ffd`
 - `patches/protobuf-pac.patch`: `1e406c3b754c03f352cd7c14c17754e6814160aa3d28c06867a94ecd471f9b8b`
 - `Package.resolved`: `e62aab630a47d398c1b64b95f846da76d70f52329e4d3475f3dbf02c460e99c9`
-- `source-files.sha256`: `bbd14bba768552977575f4077563e3471660911d5c774c8796fa2ed08a006a63`
+- `source-files.sha256`: `21353e5330dd4b905919e40296a4eb64c9a7b234dffce683c8ab8c8f0774c0a0`
 - `source-symlinks.tsv`: `3ead27cda666a395fafcd05f7b070ab3347f092a2a74d7a5e0adc14efc3c34be`
 
 `Package.resolved` は consumer Xcode project の SwiftPM lock で、abseil、BoringSSL、SwiftProtobuf、SwiftECC、BigInt、ASN1 の 6 件の revision を固定する。build script は XcodeGen 後に生成 project の workspace に lock を配置し、解決後・build 後の checkout HEAD と tracked / untracked 差分を検査する。Xcode の Package.resolved 自動更新や branch 最新版への追従を許可しない。Xcode build は SDK の全 C/C++/ObjC++ に `AQ_INGRESS_GATE_EXPERIMENT=1` と `AQ_P2P_GRAPH_READY=1` を渡し、Swift importer と 4 つの製品条件も検査する。host のコンパイル成功だけでは、実機での互換性や安全性を保証しない。

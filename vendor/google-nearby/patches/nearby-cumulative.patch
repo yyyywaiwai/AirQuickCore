@@ -3980,7 +3980,7 @@ index 67c6a5f..13db327 100644
    if (self.enforceTopologyConstraints) {
      GNCLoggerError(@"WARNING: Creating ConnectionOptions with enforceTopologyConstraints = true. "
 diff --git a/connections/swift/NearbyCoreAdapter/Sources/GNCCoreAdapter.mm b/connections/swift/NearbyCoreAdapter/Sources/GNCCoreAdapter.mm
-index c23f45f..25fd355 100644
+index c23f45f..6c06ee8 100644
 --- a/connections/swift/NearbyCoreAdapter/Sources/GNCCoreAdapter.mm
 +++ b/connections/swift/NearbyCoreAdapter/Sources/GNCCoreAdapter.mm
 @@ -15,13 +15,18 @@
@@ -4105,7 +4105,7 @@ index c23f45f..25fd355 100644
  + (GNCCoreAdapter *)shared {
    static dispatch_once_t onceToken;
    static GNCCoreAdapter *shared = nil;
-@@ -133,6 +227,106 @@ GNCStatus GNCStatusFromCppStatus(Status status) {
+@@ -133,6 +227,110 @@ GNCStatus GNCStatusFromCppStatus(Status status) {
    _serviceControllerRouter.reset();
  }
 
@@ -4150,7 +4150,11 @@ index c23f45f..25fd355 100644
 +    else if ([kind isEqualToString:@"text"]) type = AQContentKind::kText;
 +    else if ([kind isEqualToString:@"url"]) type = AQContentKind::kURL;
 +    else return NO;
-+    specs.push_back(AQFileSpec{pid, size, n, type});
++    NSString *parent = entry[@"parentFolder"] ?: @"";
++    if (![parent isKindOfClass:[NSString class]]) return NO;
++    const char *folder = parent.UTF8String;
++    if (!folder || strlen(folder) != [parent lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) return NO;
++    specs.push_back(AQFileSpec{pid, size, n, type, folder});
 +  }
 +  return _core->AQRegisterIncomingFiles(ep, epoch, fd, directory, specs);
 +#else
@@ -5487,10 +5491,10 @@ index 0000000..c4d7553
 +}
 diff --git a/connections/implementation/aq_ingress_policy.cc b/connections/implementation/aq_ingress_policy.cc
 new file mode 100644
-index 0000000..7770277
+index 0000000..ef20e57
 --- /dev/null
 +++ b/connections/implementation/aq_ingress_policy.cc
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,273 @@
 +#include "connections/implementation/aq_ingress_policy.h"
 +#include <cerrno>
 +#include <fcntl.h>
@@ -5507,6 +5511,36 @@ index 0000000..7770277
 +bool ValidName(const std::string& s) {
 +  return !s.empty() && s.size() <= 255 && s != "." && s != ".." &&
 +         s.find('/') == std::string::npos && s.find('\\') == std::string::npos && s.find('\0') == std::string::npos;
++}
++bool ValidFolder(const std::string& folder) {
++  if (folder.empty()) return true;
++  if (folder.size() > 768 || folder.back() == '/' ||
++      (folder.size() > 1 && folder[1] == ':')) return false;
++  size_t start = 0, depth = 0;
++  while (start < folder.size()) {
++    auto end = folder.find('/', start);
++    if (++depth > 64 || !ValidName(folder.substr(start, end - start))) return false;
++    if (end == std::string::npos) break;
++    start = end + 1;
++  }
++  return true;
++}
++// Walk the approved introduction, never the payload header. Retain the
++// actual leaf directory for all exclusive creates, commit checks and cleanup.
++int OpenParent(int root, const std::string& folder) {
++  int dir = fcntl(root, F_DUPFD_CLOEXEC, 0);
++  size_t start = 0;
++  while (dir >= 0 && start < folder.size()) {
++    auto end = folder.find('/', start);
++    auto component = folder.substr(start, end - start);
++    if (mkdirat(dir, component.c_str(), 0700) && errno != EEXIST) { close(dir); return -1; }
++    int next = openat(dir, component.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    close(dir);
++    dir = next;
++    if (end == std::string::npos) break;
++    start = end + 1;
++  }
++  return dir;
 +}
 +bool Room(int fd, uint64_t required) {
 +  struct statfs fs{};
@@ -5609,9 +5643,10 @@ index 0000000..7770277
 +  std::set<int64_t> ids; std::set<std::string> names;
 +  for (const auto& file : files) {
 +    if (!file.payload_id || file.size < 0 || static_cast<uint64_t>(file.size) > kLimit - sum || !ValidName(file.name) ||
++        !ValidFolder(file.parent_folder) || (!file.parent_folder.empty() && file.kind != AQContentKind::kFile) ||
 +        (file.kind != AQContentKind::kFile && file.kind != AQContentKind::kText && file.kind != AQContentKind::kURL) ||
 +        (file.kind != AQContentKind::kFile && file.size > 4LL * 1024 * 1024) ||
-+        !ids.insert(file.payload_id).second || !names.insert(file.name).second) return nullptr;
++        !ids.insert(file.payload_id).second || !names.insert(file.parent_folder + "/" + file.name).second) return nullptr;
 +    sum += static_cast<uint64_t>(file.size);
 +  }
 +  if (!Room(dir_fd, sum)) return nullptr;
@@ -5625,14 +5660,16 @@ index 0000000..7770277
 +  auto it = entries_.find(id);
 +  if (revoked_ || it == entries_.end() || it->second.claimed || size != it->second.spec.size ||
 +      (it->second.spec.kind != AQContentKind::kFile && !(allow_text && it->second.spec.kind == AQContentKind::kText))) return nullptr;
-+  int fd = openat(dir_, it->second.spec.name.c_str(), O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600);
-+  if (fd < 0) return nullptr;
++  const auto& spec = it->second.spec;
++  int parent = OpenParent(dir_, spec.parent_folder);
++  if (parent < 0) return nullptr;
++  int fd = openat(parent, spec.name.c_str(), O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600);
++  if (fd < 0) { close(parent); return nullptr; }
 +  struct stat st{};
-+  if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); return nullptr; }
-+  int copy = fcntl(dir_, F_DUPFD_CLOEXEC, 0);
-+  if (copy < 0) { close(fd); unlinkat(dir_, it->second.spec.name.c_str(), 0); return nullptr; }
-+  auto lease = std::shared_ptr<AQFileLease>(new AQFileLease(copy, fd, it->second.spec.name,
-+      path_ + "/" + it->second.spec.name, size, st.st_dev, st.st_ino));
++  if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); close(parent); return nullptr; }
++  auto path = path_ + "/" + (spec.parent_folder.empty() ? "" : spec.parent_folder + "/") + spec.name;
++  auto lease = std::shared_ptr<AQFileLease>(new AQFileLease(parent, fd, spec.name,
++      std::move(path), size, st.st_dev, st.st_ino));
 +  it->second.claimed = true; it->second.lease = lease; return lease;
 +}
 +bool AQIngressPolicy::ConsumeURL(int64_t id, int64_t size) {
@@ -5733,7 +5770,7 @@ index 0000000..7770277
 +}
 diff --git a/connections/implementation/aq_ingress_policy.h b/connections/implementation/aq_ingress_policy.h
 new file mode 100644
-index 0000000..6d9f392
+index 0000000..11a65c4
 --- /dev/null
 +++ b/connections/implementation/aq_ingress_policy.h
 @@ -0,0 +1,75 @@
@@ -5749,7 +5786,7 @@ index 0000000..6d9f392
 +
 +namespace nearby::connections {
 +enum class AQContentKind { kFile, kText, kURL };
-+struct AQFileSpec { int64_t payload_id; int64_t size; std::string name; AQContentKind kind = AQContentKind::kFile; };
++struct AQFileSpec { int64_t payload_id; int64_t size; std::string name; AQContentKind kind = AQContentKind::kFile; std::string parent_folder = {}; };
 +class AQFileLease final {
 + public:
 +  ~AQFileLease();
