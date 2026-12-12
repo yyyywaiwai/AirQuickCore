@@ -62,6 +62,7 @@ public final class ConnectionManager {
     public func aqAcknowledgePublished(endpoint: String, epoch: UInt64, payloadIDs: [Int64]) -> Bool { aqPublishResult }
     public var sent: [(Data, Int64)] = [], disconnected = 0, requests = 0, discoveryStarts = 0, discoveryStops = 0
     public var advertisingInfos: [Data] = [], requestInfos: [Data] = [], advertisingStops = 0
+    public var freshAdvertisingIDs: [Bool] = []
     public var advertisingMediums: [Set<Medium>] = [], discoveryMediums: [Set<Medium>] = [], requestMediums: [Set<Medium>] = []
     public var advertisingStartCallbacks: [(Error?) -> Void] = [], advertisingStopCallbacks: [(Error?) -> Void] = []
     public var deferAdvertisingStop = false
@@ -85,7 +86,8 @@ public final class Advertiser {
     public weak var delegate: AdvertiserDelegate?
     private let manager: ConnectionManager
     public init(connectionManager: ConnectionManager) { manager = connectionManager }
-    public func startAdvertising(using: Data, mediums: Set<Medium>, completionHandler: ((Error?) -> Void)? = nil) {
+    public func startAdvertising(using: Data, mediums: Set<Medium>, forceNewEndpointID: Bool = false, completionHandler: ((Error?) -> Void)? = nil) {
+        manager.freshAdvertisingIDs.append(forceNewEndpointID)
         manager.advertisingInfos.append(using); manager.advertisingMediums.append(mediums)
         if let completionHandler { manager.advertisingStartCallbacks.append(completionHandler) }
     }

@@ -22,6 +22,75 @@ import Foundation
     let s1 = firstControl(try sender.apply(generation:g,event:.start(secretID:randomID,signature:signature)))
     let r1 = firstControl(try receiver.apply(generation:g,event:.start(secretID:randomID,signature:signature)))
     precondition(sender.pin == "0755")
+    check(try !Sharing_Nearby_Frame(serializedData: s1).v1.pairedKeyEncryption.hasQrCodeHandshakeData)
+    if #available(macOS 13, *) {
+        // P-256 generator point with odd Y; HKDF and HMAC vectors computed with
+        // Python hashlib/hmac, and nonce || ciphertext || tag with Node AES-GCM.
+        let prefix = "https://quickshare.google/qrcode"
+        let encoded = "AAADaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY"
+        let url = prefix + "#key=" + encoded
+        let badPoint = (Data([0, 0, 2]) + Data(repeating: 255, count: 32)).urlSafeBase64EncodedString()
+        for bad in ["", url + "&key=" + encoded, prefix + "?key=" + encoded, prefix + "#key=" + badPoint,
+                    prefix + "#key=AAAE" + encoded.dropFirst(4), url + "!", String(url.dropLast()),
+                    url.replacingOccurrences(of: "https:", with: "http:"),
+                    url.replacingOccurrences(of: "google/", with: "google.evil/"),
+                    url.replacingOccurrences(of: "google/", with: "google@quickshare.google/")] {
+            precondition(AQQRPairing.receiver(scanned: bad) == nil)
+        }
+        let known = AQQRPairing.receiver(scanned: url)!
+        precondition(known.advertisingToken.base64EncodedString() == "uB+d6MXsqSPxKxU7yvSgaA==")
+        check(try known.handshake(for: token).data.base64EncodedString() == "6w8airoCoRt1cyS6KFdsXg==")
+        let cipher = Data(base64Encoded: "AAECAwQFBgcICQoLH8nu8Af26+ew7zOgNL8Z4FQBsONvpfWFuAM=")!
+        var hidden = Data([0x12]) + Data(count: 16) + Data([1, UInt8(cipher.count)]) + cipher
+        precondition(known.matchedName(in: EndpointInfo(data: hidden)!) == "Pixel 📱")
+        hidden[hidden.count - 1] ^= 1
+        precondition(known.matchedName(in: EndpointInfo(data: hidden)!) == nil)
+
+        let display = AQQRPairing.sender()
+        let scan = AQQRPairing.receiver(scanned: display.urlString)!
+        let peer = EndpointInfo(name: String(repeating: "📱", count: 25), deviceType: .phone)
+        let advertised = peer.serialize(qrToken: scan.advertisingToken)
+        precondition(advertised.count <= 131)
+        let info = EndpointInfo(data: advertised)!
+        precondition(display.matchedName(in: info) == String(repeating: "📱", count: 23))
+        precondition(AQQRPairing.sender().matchedName(in: info) == nil)
+        precondition(display.matchedName(in: EndpointInfo(data: peer.serialize())!) == nil)
+        precondition(EndpointInfo(data: advertised.dropLast()) == nil)
+
+        let outgoing = AQP2PSession.Outgoing.content(.text("QR"), id: 18)
+        expectFailure { _ = try AQP2PSession(generation: g, role: .receiver, rawAuthenticationToken: token, qr: display) }
+        var qrSender = try AQP2PSession(generation: g, role: .sender, rawAuthenticationToken: token, outgoing: outgoing, qr: display)
+        var qrReceiver = try AQP2PSession(generation: g, role: .receiver, rawAuthenticationToken: token, qr: scan)
+        let start = AQP2PSession.Event.start(secretID: randomID, signature: signature)
+        let offer = firstControl(try qrSender.apply(generation: g, event: start))
+        let reply = firstControl(try qrReceiver.apply(generation: g, event: start))
+        let encryption = try Sharing_Nearby_Frame(serializedData: offer).v1.pairedKeyEncryption
+        precondition(encryption.qrCodeHandshakeData.count == 64 && encryption.signedData == signature)
+        check(try Sharing_Nearby_Frame(serializedData: reply).v1.pairedKeyEncryption.qrCodeHandshakeData.count == 16)
+        // A missing proof, replay from another connection or modified MAC may
+        // not downgrade to a non-QR transfer, nor reveal the introduction.
+        var noSignature = qrReceiver, noMAC = qrSender
+        expectFailure { _ = try noSignature.apply(generation: g, event: .control(s1)) }
+        expectFailure { _ = try noMAC.apply(generation: g, event: .control(r1)) }
+        var replay = try AQP2PSession(generation: g, role: .receiver, rawAuthenticationToken: Data(count: 32), qr: scan)
+        _ = try replay.apply(generation: g, event: start)
+        expectFailure { _ = try replay.apply(generation: g, event: .control(offer)) }
+        var altered = try Sharing_Nearby_Frame(serializedData: reply)
+        altered.v1.pairedKeyEncryption.qrCodeHandshakeData[0] ^= 1
+        var badMAC = qrSender
+        expectFailure { _ = try badMAC.apply(generation: g, event: .control(altered.serializedData())) }
+        let result = firstControl(try qrSender.apply(generation: g, event: .control(reply)))
+        let response = firstControl(try qrReceiver.apply(generation: g, event: .control(offer)))
+        _ = try qrReceiver.apply(generation: g, event: .control(result))
+        let introduction = firstControl(try qrSender.apply(generation: g, event: .control(response)))
+        let effects = try qrReceiver.apply(generation: g, event: .control(introduction))
+        guard case .requestConsent(_, let pin) = effects.first else { fatalError("QR skipped consent") }
+        precondition(pin.isEmpty && qrSender.pin.isEmpty)
+        expectFailure { _ = try qrReceiver.apply(generation: g, event: .receivedBytes(id: 18, data: Data("QR".utf8))) }
+        let grant = try qrReceiver.apply(generation: g, event: .consent(true))
+        guard case .requestFileGrant = grant.first else { fatalError("QR skipped ingress gate") }
+        print("Quick Share QR vectors, parsing, discovery, mutual proofs and consent PASS")
+    }
     let r2 = firstControl(try receiver.apply(generation:g,event:.control(s1)))
     let s2 = firstControl(try sender.apply(generation:g,event:.control(r1)))
     check(try receiver.apply(generation:g,event:.control(s2)).isEmpty)

@@ -61,7 +61,7 @@ protocol AQP2PIngressGate: AnyObject {
     func revoke(peer: String, epoch: UInt64)
 }
 
-final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, DiscovererDelegate, ConnectionManagerDelegate {
+final class AQP2PTransport: NSObject, AQP2PTransporting, AQQRTransporting, AdvertiserDelegate, DiscovererDelegate, ConnectionManagerDelegate {
     // Remains unavailable until the SDK default-deny ingress gate and the
     // directory-bound completion/one-shot BYTES APIs are linked and validated.
     static func make() -> AQP2PTransporting? {
@@ -87,6 +87,15 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
     private let localNameProvider: () -> String
     private let gateQueue = DispatchQueue(label: "dev.airquick.p2p.ingress", qos: .utility)
     private var devices: [String: RemoteDeviceInfo] = [:]
+    private var qrDevices: [String: RemoteDeviceInfo] = [:]
+    private var visibleDevices: [String: RemoteDeviceInfo] { qrSender == nil ? devices : qrDevices }
+    private var qrSender: AQQRPairing?, qrReceiver: AQQRPairing?
+    private enum AdvertisementMode { case ordinary, qrLAN, qrAll }
+    private var advertisedMode: AdvertisementMode = .ordinary
+    private var qrLANFallback: DispatchWorkItem?
+    internal var qrLANPreferenceSeconds: Double = 8
+    // Freeze the pairing for this transfer before file preparation, retries or SDK callbacks.
+    private var transferQR: AQQRPairing?
     private var advertising = false, receivingDesired = false, advertisingStopping = false, advertisingStopFailed = false
     private var advertisedName: String?, advertisedInfo: Data?, outgoingEndpointInfo: Data?
     private var discovering = false, discoveryRunning = false
@@ -134,6 +143,52 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
     private func endpointInfo(_ name: String) -> Data {
         EndpointInfo(name: name, deviceType: AQCurrentDeviceType()).serialize()
     }
+    func beginQRSend() -> String? {
+        guard discovering, !receivingDesired, transferID == nil, qrSender == nil else { return nil }
+        let pairing = AQQRPairing.sender()
+        qrSender = pairing
+        qrDevices.removeAll()
+        onDevices?([])
+        return pairing.urlString
+    }
+    func beginQRReceive(_ scanned: String) -> Bool {
+        guard receivingDesired, !discovering, transferID == nil, qrReceiver == nil,
+              let pairing = AQQRPairing.receiver(scanned: scanned) else { return false }
+        qrReceiver = pairing
+        // Android can auto-connect on the first matching advertisement. Give LAN
+        // priority so BLE doesn't trigger a hotspot prompt on a shared network.
+        let fallback = DispatchWorkItem { [weak self] in
+            guard let self, self.qrReceiver != nil else { return }
+            self.qrLANFallback = nil
+            // An active handshake defers this change until the next idle refresh.
+            self.refreshLocalIdentity()
+        }
+        qrLANFallback = fallback
+        DispatchQueue.main.asyncAfter(deadline: .now() + qrLANPreferenceSeconds, execute: fallback)
+        refreshLocalIdentity()
+        return true
+    }
+    private func clearQRReceiver() {
+        qrReceiver = nil
+        qrLANFallback?.cancel()
+        qrLANFallback = nil
+    }
+    func stopQR() {
+        if qrSender != nil {
+            qrSender = nil
+            qrDevices.removeAll()
+            if discovering { onDevices?(Array(devices.values)) }
+        }
+        guard qrReceiver != nil else { return }
+        clearQRReceiver()
+        stopAdvertising()
+        cancelBeforeConsent()
+    }
+    private func cancelBeforeConsent() {
+        guard !outgoingTransfer, let id = transferID else { return }
+        if let session, ![.pairedEncryption, .pairedResult, .introduction].contains(session.phase) { return }
+        cancel(id)
+    }
     private func random(_ count: Int) throws -> Data {
         var bytes = Data(count: count)
         let status = bytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!) }
@@ -163,16 +218,23 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
         guard peer == nil, transferID == nil, inFlightRequests.isEmpty, !publishing else { return }
         if advertisingStopFailed { stopAdvertising(); return }
         let name = localNameProvider()
+        let mode: AdvertisementMode = qrReceiver == nil ? .ordinary : (qrLANFallback == nil ? .qrAll : .qrLAN)
         if advertising {
-            if name != advertisedName { stopAdvertising() }
+            if name != advertisedName || mode != advertisedMode { stopAdvertising() }
             return
         }
         fastInit.stop()
-        let info = endpointInfo(name)
-        advertisedName = name; advertisedInfo = info
+        let info = EndpointInfo(name: name, deviceType: AQCurrentDeviceType()).serialize(qrToken: qrReceiver?.advertisingToken)
+        // A cached Bonjour service name can hide a change to the QR token in TXT.
+        // Rotate on entry, fallback and exit, but not for ordinary name refreshes.
+        let rotateID = advertisedMode != .ordinary || mode != .ordinary
+        advertisedMode = mode
+        let advertisingMediums: Set<Medium> = mode == .qrLAN ? [.wifiLAN] : mediums
+        // Reuse ordinary advertisements for an outgoing request, never a previous scan's token.
+        advertisedName = name; advertisedInfo = qrReceiver == nil ? info : nil
         advertising = true; advertisingGeneration &+= 1
         let operation = advertisingGeneration
-        advertiser.startAdvertising(using: info, mediums: mediums) { [weak self] error in
+        advertiser.startAdvertising(using: info, mediums: advertisingMediums, forceNewEndpointID: rotateID) { [weak self] error in
             aqP2PLog("AirQuick: advertising result ok=%d code=%ld", error == nil ? 1 : 0, (error as NSError?)?.code ?? 0, type: error == nil ? .default : .error)
             guard error != nil else { return }
             DispatchQueue.main.async { [weak self] in
@@ -214,12 +276,10 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
     func stopReceiving() {
         guard receivingDesired else { return }
         receivingDesired = false
+        clearQRReceiver()
         stopAdvertising()
         #if AIRQUICK_APP_PUBLIC_TRANSPORT
-        if !outgoingTransfer, let id = transferID,
-           session == nil || [.pairedEncryption, .pairedResult, .introduction].contains(session!.phase) {
-            cancel(id)
-        }
+        cancelBeforeConsent()
         #endif
     }
     func startDiscovery() {
@@ -227,7 +287,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
         discovering = true
         if discoveryRunning {
             startFastInitIfReady()
-            if !alreadyDiscovering { onDevices?(Array(devices.values)) }
+            if !alreadyDiscovering { onDevices?(Array(visibleDevices.values)) }
             return
         }
         discoveryRunning = true; discoveryGeneration &+= 1
@@ -239,7 +299,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.discoveryGeneration == operation else { return }
                 self.fastInit.stop()
-                self.discoveryRunning = false; self.devices.removeAll(); self.onDevices?([])
+                self.discoveryRunning = false; self.devices.removeAll(); self.qrDevices.removeAll(); self.onDevices?([])
                 DispatchQueue.main.asyncAfter(deadline: .now() + self.discoveryRetrySeconds) { [weak self] in
                     guard let self, self.discoveryGeneration == operation, self.discovering else { return }
                     self.startDiscovery()
@@ -250,11 +310,12 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
     private func stopSDKDiscoveryIfIdle() {
         guard discoveryRunning, !discovering, !outgoingTransfer, inFlightRequests.isEmpty else { return }
         discoveryRunning = false; discoveryGeneration &+= 1
-        discoverer.stopDiscovery(); devices.removeAll()
+        discoverer.stopDiscovery(); devices.removeAll(); qrDevices.removeAll()
     }
     func stopDiscovery() {
         guard discovering else { return }
         discovering = false
+        qrSender = nil; qrDevices.removeAll()
         fastInit.stop()
         // The native picker can disappear while file-provider preparation is
         // still in flight; keep the SDK endpoint alive until this send ends.
@@ -290,8 +351,9 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
         }
     }
     func send(to device: String, content: AQOutgoingContent, identifier: String) {
-        guard peer == nil, transferID == nil, devices[device] != nil, content.isValid else { emit(id: identifier, direction: "outgoing", state: "failed"); return }
+        guard peer == nil, transferID == nil, visibleDevices[device] != nil, content.isValid else { emit(id: identifier, direction: "outgoing", state: "failed"); return }
         fastInit.stop()
+        transferQR = qrSender
         outgoingEndpointInfo = advertisedInfo ?? endpointInfo(localNameProvider())
         peer = device; transferID = identifier; terminal = false; outgoingTransfer = true; generation = UUID()
         let g = generation
@@ -370,6 +432,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
             startOrWaitForRequest(peer: peer, generation: generation)
         }
         stopSDKDiscoveryIfIdle()
+        if receivingDesired && !advertising { refreshLocalIdentity() }
         startFastInitIfReady()
     }
     private func cancelPayloads() {
@@ -607,21 +670,35 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
         #if !AIRQUICK_P2P_EPOCH_OPERATIONS
         tokens.values.forEach { $0.cancel() }
         #endif
+        // A switch to the receive tab can happen while an outgoing request is winding down.
+        let resumeReceiver = receivingDesired && (!advertising || (transferQR != nil && !outgoingTransfer))
+        transferQR = nil
         activeRequestID = nil; requestAttempts = 0
         tokens.removeAll(); pendingOutgoing.removeAll(); pendingControls.removeAll(); controlIDs.removeAll()
         peer = nil; transferID = nil; outgoing = nil; outgoingEndpointInfo = nil; session = nil; destination = nil; originEpoch = 0; outgoingTransfer = false
         stopSDKDiscoveryIfIdle()
         results.removeAll(); resources.removeAll(); completedPayloads.removeAll(); disconnectPending = false; publishing = false; disconnectAfterPublish = false; peerGoneDuringFinalization = false; peerDisconnected = false; terminal = false; generation = UUID()
+        if resumeReceiver { refreshLocalIdentity() }
         startFastInitIfReady()
     }
     func discoverer(_ discoverer: Discoverer, didFind endpointID: EndpointID, with context: Data) {
-        guard discoveryRunning, let info = EndpointInfo(data: context), let name = info.name, !name.isEmpty else { return }
-        devices[endpointID] = RemoteDeviceInfo(name: name, type: info.deviceType, id: endpointID)
-        if discovering { onDevices?(Array(devices.values)) }
+        guard discoveryRunning else { return }
+        let info = EndpointInfo(data: context)
+        // A hidden name decrypted for one QR must never appear in ordinary discovery.
+        devices[endpointID] = info.flatMap { endpoint in
+            guard let name = endpoint.name, !name.isEmpty else { return nil }
+            return RemoteDeviceInfo(name: name, type: endpoint.deviceType, id: endpointID)
+        }
+        qrDevices[endpointID] = info.flatMap { endpoint in
+            guard let name = qrSender?.matchedName(in: endpoint) else { return nil }
+            return RemoteDeviceInfo(name: name, type: endpoint.deviceType, id: endpointID)
+        }
+        if discovering { onDevices?(Array(visibleDevices.values)) }
     }
     func discoverer(_ discoverer: Discoverer, didLose endpointID: EndpointID) {
         devices.removeValue(forKey: endpointID)
-        if discovering { onDevices?(Array(devices.values)) }
+        qrDevices.removeValue(forKey: endpointID)
+        if discovering { onDevices?(Array(visibleDevices.values)) }
     }
     // Legacy SDK callbacks have no origin epoch and are rejected rather than
     // attributing an old connection's events to a new one with the same ID.
@@ -630,6 +707,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
         guard receivingDesired, advertising, !advertisingStopping, !advertisingStopFailed, peer == nil, transferID == nil, epoch != 0, inFlightRequests[endpointID] == nil else { connectionRequestHandler(false); return }
         fastInit.stop()
         originEpoch = epoch
+        transferQR = qrReceiver
         peerName = EndpointInfo(data: context)?.name ?? "Android"
         peer = endpointID; transferID = UUID().uuidString; generation = UUID(); terminal = false
         let g = generation
@@ -657,7 +735,7 @@ final class AQP2PTransport: NSObject, AQP2PTransporting, AdvertiserDelegate, Dis
     private func acceptVerification(_ rawAuthenticationToken: Data, handler: @escaping (Bool) -> Void) {
         do {
             let role: AQP2PSession.Role = outgoing == nil ? .receiver : .sender
-            session = try AQP2PSession(generation: generation, role: role, rawAuthenticationToken: rawAuthenticationToken, outgoing: outgoing)
+            session = try AQP2PSession(generation: generation, role: role, rawAuthenticationToken: rawAuthenticationToken, outgoing: outgoing, qr: transferQR)
             handler(true) // NC connection only; Sharing consent remains pending.
             if role == .sender, let id = transferID { emit(id: id, direction: "outgoing", state: "waiting", extra: ["pin": session!.pin]) }
         } catch { handler(false); fail() }

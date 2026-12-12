@@ -18,6 +18,15 @@ struct RemoteDeviceInfo {
         let bytes = EndpointInfo(name: "Android 📱", deviceType: .phone).serialize()
         let decoded = EndpointInfo(data: bytes)
         assert(decoded?.name == "Android 📱" && decoded?.deviceType == .phone)
+        assert(bytes[0] == 0x02 && decoded?.qrValues.isEmpty == true)
+        let qrToken = Data(repeating: 0x42, count: 16)
+        let qr = EndpointInfo(name: "iPad", deviceType: .tablet).serialize(qrToken: qrToken)
+        assert(qr[0] == 0x24 && EndpointInfo(data: qr)?.deviceType == .tablet)
+        assert(qr.suffix(18) == Data([1, 16]) + qrToken)
+        assert(EndpointInfo(data: qr)?.qrValues == [qrToken])
+        var unknownType = bytes
+        unknownType[0] = 0x0a  // 3-bit device type 5, not 1.
+        assert(EndpointInfo(data: unknownType)?.deviceType == .unknown)
         assert(EndpointInfo(data: bytes + Data([1, 3, 42])) == nil)
         assert(EndpointInfo(data: bytes + Data([1])) == nil)
         assert(EndpointInfo(data: bytes + Data([1, 0]))?.name == decoded?.name)

@@ -6,7 +6,10 @@ enum NearbyError: Error {
     enum CancellationReason { case userRejected, userCanceled, notEnoughSpace, unsupportedType, timedOut }
 }
 public struct RemoteDeviceInfo {
-    enum DeviceType: Int { case phone }
+    enum DeviceType: Int {
+        case unknown = 0, phone, tablet, computer
+        static func fromRawValue(value: Int) -> DeviceType { DeviceType(rawValue: value) ?? .unknown }
+    }
     let name: String; let type: DeviceType; let id: String?
 }
 public struct TransferMetadata {

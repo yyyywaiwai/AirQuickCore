@@ -7,6 +7,12 @@
 
 The binary package includes these notices and license texts under `/var/jb/usr/share/doc/com.yyyywaiwai.airquick/`. The Apache 2.0 license text in `SwiftProtobuf-LICENSE` also applies to the Google protocol-buffer sources; the Swift-specific exception is applicable to SwiftProtobuf, not automatically to other code.
 
+## Quick Share QR pairing
+
+AirQuickCore adapts the QR pairing, endpoint advertisement and handshake code from [QSProbe by jpgjm](https://github.com/jpgjm/QSProbe/tree/3610bb3c3faa205cb2313fb01f2dec4c138dd610/Source). The author [approved use under GNU GPL version 3](https://github.com/yyyywaiwai/AirQuickApp/issues/6#issuecomment-7561176166). The adapted portions are distributed under [GPL-3.0-only](licenses/GPL-3.0-only.txt).
+
+QSProbe credits [Bada](https://github.com/kyujin-cho/Bada) for its QR sender and endpoint code. Copyright 2026 Bada contributors. The original Bada code is licensed under GPL-3.0-or-later.
+
 ## Nearby Connections transport dependencies
 
 - Google Nearby Connections, commit `b49afe28273ecccb7f6810006acca92a7858e142`, is modified for AirQuick and distributed under Apache License 2.0 (`GoogleNearby-LICENSE`). Changes are retained in `vendor/google-nearby/patches/`.

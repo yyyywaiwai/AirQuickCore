@@ -147,6 +147,97 @@ final class MockGate: AQP2PIngressGate {
         frame = control(.pairedKeyResult); frame.v1.pairedKeyResult.status = .unable
         adapter.connectionManager(manager, didReceive: try frame.serializedData(), withID: 202, from: "peer", epoch: epoch)
     }
+    static func testQRPairing() throws {
+        let sender = AQP2PTransport(gate: MockGate()), tx = ConnectionManager.latest!
+        let bridge = AQNearbyBridge(testP2P: sender)
+        let discovery = Discoverer(connectionManager: tx)
+        let ordinary = EndpointInfo(name: "Nearby", deviceType: .phone).serialize()
+        bridge.startDiscovery()
+        sender.discoverer(discovery, didFind: "other", with: ordinary)
+        precondition(bridge.discoveredDevices.count == 1)
+        let url = bridge.qr!.beginQRSend()!
+        precondition(bridge.discoveredDevices.isEmpty)
+        let receiver = AQP2PTransport(gate: MockGate(), localNameProvider: { "Scanned" })
+        let rx = ConnectionManager.latest!
+        receiver.startReceiving()
+        precondition(!receiver.beginQRReceive("not a QR"))
+        precondition(receiver.beginQRReceive(url))
+        wait { rx.advertisingInfos.count == 2 }
+        precondition(rx.advertisingStops == 1)
+        precondition(rx.freshAdvertisingIDs == [false, true] && rx.advertisingMediums[1] == [.wifiLAN])
+        let ad = rx.advertisingInfos[1]
+        precondition(EndpointInfo(data: ad)!.qrValues.count == 1)
+        sender.discoverer(discovery, didFind: "peer", with: ad)
+        precondition(bridge.discoveredDevices.compactMap { $0["name"] as? String } == ["Scanned"])
+        sender.discoverer(discovery, didFind: "peer", with: ordinary)
+        precondition(bridge.discoveredDevices.isEmpty)
+        bridge.send(to: "peer", text: "not paired", identifier: "stale")
+        sender.discoverer(discovery, didFind: "peer", with: ad)
+        bridge.send(to: "peer", text: "paired", identifier: "send")
+        bridge.qr!.stopQR()
+        precondition(bridge.discoveredDevices.count == 2)
+        wait { tx.requests == 1 }
+        // Dismissing the code before the SDK has connected must not downgrade the send.
+        var accepted = false
+        receiver.advertiser(Advertiser(connectionManager: rx), didReceiveConnectionRequestFrom: "peer",
+                            with: tx.requestInfos[0], epoch: 1) { accepted = $0 }
+        wait { accepted }
+        for (adapter, manager) in [(sender, tx), (receiver, rx)] {
+            var verified = false
+            adapter.connectionManager(manager, didReceive: "0000", rawAuthenticationToken: Data(repeating: 1, count: 32),
+                                      from: "peer", epoch: 1) { verified = $0 }
+            wait { verified }
+            adapter.connectionManager(manager, didChangeTo: .connected, for: "peer", epoch: 1)
+        }
+        var events: [[String: Any]] = []
+        receiver.onTransfer = { events.append($0) }
+        for i in 0...1 {
+            sender.connectionManager(tx, didReceive: rx.sent[i].0, withID: rx.sent[i].1, from: "peer", epoch: 1)
+            receiver.connectionManager(rx, didReceive: tx.sent[i].0, withID: tx.sent[i].1, from: "peer", epoch: 1)
+        }
+        receiver.connectionManager(rx, didReceive: tx.sent[2].0, withID: tx.sent[2].1, from: "peer", epoch: 1)
+        precondition(events.last?["state"] as? String == "consent" && events.last?["pin"] as? String == "")
+        receiver.stopQR()
+        precondition(events.count == 1 && rx.sent.count == 2)
+        receiver.respond(to: events[0]["id"] as! String, accept: false, destination: nil)
+        for (_, id) in rx.sent { receiver.connectionManager(rx, didReceiveTransferUpdate: .success, from: "peer", forPayload: id, epoch: 1) }
+        wait { rx.advertisingInfos.count == 3 }
+        precondition(EndpointInfo(data: rx.advertisingInfos[2])!.qrValues.isEmpty)
+        precondition(rx.freshAdvertisingIDs.last == true && rx.advertisingMediums[2] == rx.advertisingMediums[0])
+        receiver.qrLANPreferenceSeconds = 0.05
+        precondition(receiver.beginQRReceive(url))
+        wait { rx.advertisingInfos.count == 5 }
+        precondition(rx.advertisingMediums[3] == [.wifiLAN] && rx.advertisingMediums[4] == rx.advertisingMediums[0])
+        precondition(EndpointInfo(data: rx.advertisingInfos[4])!.qrValues == EndpointInfo(data: ad)!.qrValues)
+        receiver.stopQR()
+        wait { rx.advertisingInfos.count == 6 }
+        precondition(EndpointInfo(data: rx.advertisingInfos[5])!.qrValues.isEmpty)
+        // An in-flight connection must defer, not lose, the scheduled expansion beyond LAN.
+        receiver.qrLANPreferenceSeconds = 0.15
+        precondition(receiver.beginQRReceive(url))
+        wait { rx.advertisingInfos.count == 7 }
+        accepted = false
+        receiver.advertiser(Advertiser(connectionManager: rx), didReceiveConnectionRequestFrom: "retry",
+                            with: ordinary, epoch: 2) { accepted = $0 }
+        wait { accepted }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.20))
+        precondition(rx.advertisingInfos.count == 7 && rx.advertisingMediums[6] == [.wifiLAN])
+        receiver.connectionManager(rx, didChangeTo: .disconnected, for: "retry", epoch: 2)
+        wait { rx.advertisingInfos.count == 8 }
+        precondition(rx.advertisingMediums[7] == rx.advertisingMediums[0])
+        precondition(EndpointInfo(data: rx.advertisingInfos[7])!.qrValues == EndpointInfo(data: ad)!.qrValues)
+        receiver.stopReceiving()
+
+        // Switching to Receive before an outgoing request ends must not leave a silent receiver.
+        bridge.stopDiscovery()
+        bridge.startReceiving()
+        precondition(tx.advertisingInfos.isEmpty)
+        sender.connectionManager(tx, didChangeTo: .disconnected, for: "peer", epoch: 1)
+        tx.terminateRequest(tx.requestIDs[0])
+        wait { tx.advertisingInfos.count == 1 }
+        precondition(EndpointInfo(data: tx.advertisingInfos[0])!.qrValues.isEmpty)
+        print("QR discovery, pairing snapshot, two adapters, consent and advertising reset PASS")
+    }
     static func testMultipleDiscoveredPeers() {
         for names in [["Android A", "Android B"], ["Android", "Android"]] {
             let adapter = AQP2PTransport(gate: MockGate()), manager = ConnectionManager.latest!
@@ -503,6 +594,7 @@ final class MockGate: AQP2PIngressGate {
         precondition(productManager.discoveryStarts == 1, "P2P build must select SDK without a preference")
         productBridge.stopDiscovery()
         ConnectionManager.gateEnabledDefault = false
+        try testQRPairing()
         testMultipleDiscoveredPeers()
         testHotspotLeaseTermination()
         try testDisconnectedFinalization()

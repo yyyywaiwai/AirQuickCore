@@ -1,3 +1,10 @@
+// QR handshake only: adapted from jpgjm/QSProbe (GNU GPL v3.0, GPL-3.0-only)
+// https://github.com/jpgjm/QSProbe/tree/3610bb3c3faa205cb2313fb01f2dec4c138dd610/Source/Protocol
+// https://github.com/yyyywaiwai/AirQuickApp/issues/6#issuecomment-7561176166
+// Modified for AirQuick on 2026-12-12: require QR proof before introduction
+// and keep explicit consent. No warranty; see licenses/GPL-3.0-only.txt.
+// SPDX-License-Identifier: AGPL-3.0-only AND GPL-3.0-only
+
 import Foundation
 
 // Sharing protocol only. The SDK owns encryption and the pre-consent FILE ingress gate.
@@ -45,6 +52,7 @@ struct AQP2PSession {
     let generation: UUID
     let role: Role
     let pin: String
+    private var qrHandshake: AQQRPairing.Handshake?
     private(set) var phase: Phase = .pairedEncryption
     private(set) var items: [Item]
     private var started = false
@@ -54,9 +62,16 @@ struct AQP2PSession {
     private var transferred: [Int64: Int64] = [:]
 
     // Google Nearby PayloadManager::ProcessDataPacket explicitly rejects ID 0.
-    init(generation: UUID, role: Role, rawAuthenticationToken: Data, outgoing: Outgoing? = nil) throws {
+    init(generation: UUID, role: Role, rawAuthenticationToken: Data, outgoing: Outgoing? = nil, qr: AQQRPairing? = nil) throws {
         guard rawAuthenticationToken.count == 32 else { throw Failure.invalidToken }
-        self.generation = generation; self.role = role; self.pin = Self.pinCode(rawAuthenticationToken)
+        self.generation = generation; self.role = role
+        if let qr {
+            guard qr.isSender == (role == .sender) else { throw Failure.invalidState }
+            qrHandshake = try qr.handshake(for: rawAuthenticationToken)
+            pin = "" // Android does not display a comparison code for QR transfers.
+        } else {
+            pin = Self.pinCode(rawAuthenticationToken)
+        }
         switch (role, outgoing) {
         case (.receiver, nil): items = []
         case (.sender, .some(.files(let files))):
@@ -99,6 +114,7 @@ struct AQP2PSession {
             guard !started, phase == .pairedEncryption, secret.count == 6, signature.count == 72 else { throw Failure.invalidState }
             started = true
             var f = Self.frame(.pairedKeyEncryption); f.v1.pairedKeyEncryption.secretIDHash = secret; f.v1.pairedKeyEncryption.signedData = signature
+            if let qrHandshake { f.v1.pairedKeyEncryption.qrCodeHandshakeData = qrHandshake.data }
             return [.sendControl(try f.serializedData())]
         case .control(let bytes):
             guard started, bytes.count <= 1024 * 1024 else { throw Failure.invalidFrame }
@@ -118,6 +134,11 @@ struct AQP2PSession {
             switch phase {
             case .pairedEncryption:
                 guard f.v1.type == .pairedKeyEncryption, f.v1.hasPairedKeyEncryption else { throw Failure.invalidFrame }
+                if let handshake = qrHandshake {
+                    guard handshake.verify(f.v1.pairedKeyEncryption.qrCodeHandshakeData) else { throw Failure.invalidToken }
+                    qrHandshake = nil
+                }
+                // QR possession is not Google account identity verification.
                 phase = .pairedResult; var result = Self.frame(.pairedKeyResult); result.v1.pairedKeyResult.status = .unable
                 return [.sendControl(try result.serializedData())]
             case .pairedResult:

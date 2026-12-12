@@ -178,11 +178,19 @@ protocol AQP2PTransporting: AnyObject {
     func respond(to identifier: String, accept: Bool, destination: URL?)
 }
 
+// Optional: the legacy LAN backend does not implement QR authentication.
+protocol AQQRTransporting: AnyObject {
+    func beginQRSend() -> String?
+    func beginQRReceive(_ scanned: String) -> Bool
+    func stopQR()
+}
+
 @objc(AQNearbyBridge) public final class AQNearbyBridge: NSObject, MainAppDelegate, ShareExtensionDelegate {
     @objc public static let shared = AQNearbyBridge()
     private var manager: NearbyConnectionManager { NearbyConnectionManager.shared }
     private let p2pMode: Bool
     private let p2p: AQP2PTransporting?
+    var qr: AQQRTransporting? { p2p as? AQQRTransporting }
     private var p2pIncoming = Set<String>()
     private let publication = AQPublicationArbiter()
     private var devices: [String: RemoteDeviceInfo] = [:]
